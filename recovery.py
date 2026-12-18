@@ -1,5 +1,5 @@
 """Quarantine uncertain work. A saved snapshot cannot report its own future."""
-import json
+from types import SimpleNamespace
 import uuid
 from pathlib import Path
 
@@ -102,6 +102,10 @@ def resolve_task(db, task, outcome, proof, actor):
         require(row["stage"] not in ("revision", "rejected"), "Rework is still required")
         # A later report is a submission, never independent verification.
         stage = "submitted"
+        if row["evidence"] is None:
+            # This report becomes the actual submission. Bind it like finish.
+            evidence.link_completion(db, SimpleNamespace(task=task, document=(), evidence=proof, actor=actor))
+            validity.cite(db, task, proof)
         db.execute("""UPDATE tasks SET owner=COALESCE(owner,?), evidence=COALESCE(evidence,?),
                       completed=COALESCE(completed,CURRENT_TIMESTAMP) WHERE id=?""",
                    (actor, proof, task))
@@ -118,7 +122,7 @@ def resolve_task(db, task, outcome, proof, actor):
 
 
 def reconcile(db, a):
-    return resolve(db, a, json.loads(evidence.read(a.record)))
+    return resolve(db, a, evidence.read_json(a.record))
 
 
 def resolve(db, a, record):

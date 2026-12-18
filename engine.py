@@ -15,6 +15,7 @@ import providers
 import validity
 import storage
 import limits
+import contracts
 from contextlib import closing
 from pathlib import Path
 
@@ -292,6 +293,11 @@ def verify(db):
         providers.verify(db)
     if version >= 9:
         validity.verify(db)
+        for raw, request, name, digest, run in db.execute("""
+                SELECT o.receipt,p.id,p.provider,p.digest,p.run FROM observations o
+                JOIN packets p ON p.id=o.packet"""):
+            receipt = providers.validate_receipt(json.loads(raw), name, request, digest)
+            check(run == receipt["run"], "Observation run mismatch")
 
 
 def digest(path):
@@ -346,7 +352,7 @@ def restore(a, init, filename):
     check(digest(src) == a.sha256, "Snapshot checksum mismatch")
     with closing(sqlite3.connect(src.as_uri() + "?immutable=1", uri=True)) as original:
         version = original.execute("PRAGMA user_version").fetchone()[0]
-        check(version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10), "Unsupported snapshot")
+        check(version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11), "Unsupported snapshot")
         with closing(sqlite3.connect(":memory:")) as tmp:
             original.backup(tmp)
             verify(tmp)
@@ -370,6 +376,8 @@ def restore(a, init, filename):
                 validity.migrate(tmp, getattr(a, "actor", None) or "operator")
             if version < 10:
                 tmp.executescript(storage.SCHEMA + limits.SCHEMA)
+            if version < 11:
+                tmp.executescript(contracts.SCHEMA)
             providers.expire(tmp, "restore")
             recovery.suspend(tmp, "restore", restore=True)
             tmp.execute("UPDATE timers SET enabled=0")

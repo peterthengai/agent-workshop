@@ -154,6 +154,13 @@ def read(path):
     return raw
 
 
+def read_json(path):
+    def distinct(pairs):
+        require(len(dict(pairs)) == len(pairs), "Duplicate JSON field")
+        return dict(pairs)
+    return json.loads(read(path).decode("utf-8-sig"), object_pairs_hook=distinct)
+
+
 def fingerprint(raw):
     return hashlib.sha256(raw).hexdigest()
 

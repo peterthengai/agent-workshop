@@ -357,21 +357,21 @@ python aw.py restore ../old-room/checkpoints/ID.sqlite3 ../recovered --sha256 TR
 
 For 0.1 rooms, stop all writers first and take a trusted standalone SQLite
 backup of work.sqlite3. Compute its SHA-256 independently. Never point restore
-at an active database. Restore accepts schemas 1 through 10, creates new guides and
+at an active database. Restore accepts schemas 1 through 11, creates new guides and
 copies the database into a paused room. It leaves the source alone. Custom
 guides and older snapshot files remain in the old room. Keep the original
 until you confirm the new copy. Check status, agents, open tasks, jobs and
 a known search result. Reconcile reservations with any work performed after
 the snapshot before starting. Avoid operating both copies concurrently.
 
-Schema 10 requires a new destination. Do not copy new modules over an old
+Schema 11 requires a new destination. Do not copy new modules over an old
 room. A restore from schemas 1 through 3 links full matching digests in old
 task evidence to every matching name and its earliest matching version.
 Check `task_review` for conservative matches and inspect tasks without
 digests separately. To retain custom guides use [vault recovery](CONTINUITY.md#back-up-and-restore)
 and review the recovered instructions before resuming. Keep prior snapshots.
 
-Explicit checkpoints from schema 10 include the four guides. For older
+Explicit checkpoints from schema 10 onward include the four guides. For older
 database-only files recover custom guides separately. Vault recovery and
 rollback compare the original template, saved text and current template.
 Known unchanged defaults upgrade. Unchanged templates keep local edits.

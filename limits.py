@@ -1,6 +1,5 @@
 """Scope and time limits, plus atomic reconciliation of reviewed records."""
 from datetime import date
-import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -61,7 +60,7 @@ def commands(cmd, label):
 
 
 def batch(db, a):
-    records = json.loads(evidence.read(a.record))
+    records = evidence.read_json(a.record)
     require(isinstance(records, list) and 1 <= len(records) <= 200, "Expected 1 to 200 records")
     results = []
     retried = False

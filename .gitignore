@@ -11,6 +11,10 @@
 !/providers.py
 !/validity.py
 !/storage.py
+!/contracts.py
+!/test_compatibility.py
+!/qualification.py
+!/COMPATIBILITY.md
 !/limits.py
 !/test_sustainability.py
 !/test_validity.py

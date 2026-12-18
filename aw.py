@@ -21,9 +21,10 @@ import providers
 import validity
 import storage
 import limits
+import contracts
 from functools import lru_cache
 
-VERSION = "0.10.0"
+VERSION = "0.11.0"
 SOURCE = Path(__file__).resolve()
 DB = "work.sqlite3"
 SCHEMA = """
@@ -71,6 +72,7 @@ Run commands from this directory. Replace ACTOR with that name.
     python aw.py --actor ACTOR send RECIPIENT REQUEST_ID "handoff"
     python aw.py --actor ACTOR ack SENDER REQUEST_ID
 
+Check startup for missing restrictions and stop on unresolved gaps.
 Review brief and status before starting. Verify the source and its current
 version before relying on a bookmark. Use find for manual notes and recall
 for imported evidence. A listed skill or connector grants no permissions.
@@ -116,7 +118,7 @@ def init(root):
     root.mkdir(mode=0o700, parents=False, exist_ok=False)
     (root / ".gitignore").write_text("*\n", encoding="utf-8")
     shutil.copyfile(SOURCE, root / "aw.py")
-    for module in ("engine.py", "evidence.py", "dispatch.py", "vault.py", "lifecycle.py", "recovery.py", "objectives.py", "contextual.py", "providers.py", "validity.py", "storage.py", "limits.py"):
+    for module in ("engine.py", "evidence.py", "dispatch.py", "vault.py", "lifecycle.py", "recovery.py", "objectives.py", "contextual.py", "providers.py", "validity.py", "storage.py", "limits.py", "contracts.py"):
         shutil.copyfile(SOURCE.with_name(module), root / module)
     (root / ".github").mkdir()
     for name in ("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", "PROMPT.md"):
@@ -125,7 +127,7 @@ def init(root):
         con.executescript(SCHEMA + engine.SCHEMA + evidence.SCHEMA + dispatch.SCHEMA + evidence.LINKS
                           + lifecycle.SCHEMA + recovery.SCHEMA + objectives.SCHEMA + contextual.SCHEMA
                           + providers.SCHEMA + validity.SCHEMA
-                          + storage.SCHEMA + limits.SCHEMA)
+                          + storage.SCHEMA + limits.SCHEMA + contracts.SCHEMA)
         storage.initialize(con, root)
     return {"initialized": True, "version": VERSION}
 
@@ -188,6 +190,8 @@ def search(db, text, history):
 def execute(db, a):
     actor = a.actor
     op = a.command
+    if op == "explain":
+        return contracts.explain(db, a.task)
     if op == "resume":
         return resume(db, actor)
     if op == "add":
@@ -268,6 +272,8 @@ def parser():
     p.add_argument("--actor", type=label, help="Unique local participant name")
     cmd = p.add_subparsers(dest="command", required=True)
     cmd.add_parser("init", help="Create a new private folder").add_argument("path", type=Path)
+    cmd.add_parser("contract", help="Discover supported offline interfaces")
+    cmd.add_parser("explain", help="Inspect blockers").add_argument("task", type=int)
     cmd.add_parser("assess", help="Run the isolated synthetic checks")
     cmd.add_parser("resume", help="List open tasks, holds and your unread handoffs")
     add = cmd.add_parser("add", help="Create a task")
@@ -311,7 +317,12 @@ def parser():
 
 
 def run(root, argv):
-    a = parser().parse_args(argv)
+    return execute_parsed(root, parser().parse_args(argv))
+
+
+def execute_parsed(root, a):
+    if a.command == "contract":
+        return contracts.describe()
     if a.command == "init":
         return init(a.path)
     if a.command == "assess":
@@ -330,15 +341,15 @@ def run(root, argv):
     with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=8)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
-        require(db.execute("PRAGMA user_version").fetchone()[0] == 10,
-                "Expected schema 10. Restore a verified snapshot into a new directory to upgrade")
+        require(db.execute("PRAGMA user_version").fetchone()[0] == 11,
+                "Expected schema 11. Restore a verified snapshot into a new directory to upgrade")
         if a.command == "backup":
             return vault.backup(root, db, a.vault, engine)
         if a.command == "checkpoint":
             return engine.checkpoint(db, root, full=True)
         if a.command in ("guides","lineage"):
             return storage.guide_action(db, root, a)
-        reads = {"holds", "show", "resume", "find", "sent", "agents", "jobs", "job", "status", "compare"}
+        reads = {"explain", "holds", "show", "resume", "find", "sent", "agents", "jobs", "job", "status", "compare"}
         if a.command in reads | providers.READS | contextual.READS | objectives.READS | evidence.READS | dispatch.READS:
             db.execute("BEGIN")
             return execute(db, a)
@@ -417,6 +428,10 @@ def assess():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["--protocol"]:
+        code, response = contracts.invoke(SOURCE.parent, sys.argv[1:], parser, execute_parsed, VERSION)
+        print(contextual.encode(response))
+        sys.exit(code)
     try:
         output = run(SOURCE.parent, sys.argv[1:])
         if isinstance(output, dict) and "untrusted" in output:

@@ -70,11 +70,7 @@ def digest(value):
     return evidence.fingerprint(canonical(value).encode())
 
 
-def read_json(path):
-    def distinct(pairs):
-        require(len(dict(pairs)) == len(pairs), "Duplicate JSON field")
-        return dict(pairs)
-    return json.loads(evidence.read(path).decode("utf-8-sig"), object_pairs_hook=distinct)
+read_json = evidence.read_json
 
 
 def manifest(value):
@@ -122,7 +118,8 @@ def validate_packet(value):
                     (p["request"], p["nonce"], p["question"], s["name"], s["sha"], s["body"]))
             and re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]{0,63}", p["request"])
             and len(s["body"]) <= 8000 and len(p["question"]) <= 2000
-            and type(s["passage"]) is int and type(s["line"]) is int
+            and type(s["passage"]) is int and s["passage"] > 0
+            and type(s["line"]) is int and s["line"] > 0
             and re.fullmatch("[0-9a-f]{64}", s["sha"]) and re.fullmatch("[0-9a-f]{32}", p["nonce"]),
             "Invalid request or evidence")
     return p
