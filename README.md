@@ -4,7 +4,7 @@ Let one assistant leave evidence and a task for another without copying a chat.
 A small Python CLI stores the handoff in a private folder on one computer.
 It works offline and makes no network calls.
 
-**0.7.0 · experimental.** Python 3.10+ with SQLite FTS5. No package installation,
+**0.8.0 · experimental.** Python 3.10+ with SQLite FTS5. No package installation,
 API keys, or background processes. Tested on Windows with Python 3.14.
 Use [operations](OPERATIONS.md) for agent discovery, bounded work, local model
 review, spending controls, emergency stop and recovery. The controls only apply
@@ -26,7 +26,7 @@ or send results to anyone.
 chat excerpts, tracing decisions to source lines, receiving requests, checking
 host receipts, testing retrieval and restoring from incremental backups.
 Existing installations must [restore into a new folder](OPERATIONS.md#recover-or-upgrade)
-to upgrade to schema 7. Restored work can require reconciliation even after
+to upgrade to schema 8. Restored work can require reconciliation even after
 restart. See [operations](OPERATIONS.md) for creation keys, claim IDs,
 verification, explicit review outcomes and the recovery procedure.
 
@@ -81,6 +81,16 @@ actor. These examples use first claims on simple tasks. For automation,
 keep each returned claim ID and pass `--claim CLAIM_ID` to finish or release.
 Use `add --consequential` for work needing independent verification and
 explicit acceptance. A simple completion records only a local assertion.
+
+## Provider and extension contracts
+
+[Offline provider guide](PROVIDERS.md) covers versioned packets, client
+handoff bundles for Codex, Claude Code and GitHub Copilot, the optional
+operator-invoked local model adapter, extension manifests and independent
+checks. The toolkit does not contact hosted providers. Records grant no
+authority. Run `python -B -m unittest test_providers -v` for the separate
+contract tests and `python -B benchmark.py` for synthetic performance and
+storage measurements.
 
 ## Connect an assistant
 

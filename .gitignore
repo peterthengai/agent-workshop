@@ -8,6 +8,11 @@
 !/engine.py
 !/objectives.py
 !/contextual.py
+!/providers.py
+!/provider_io.py
+!/test_providers.py
+!/benchmark.py
+!/PROVIDERS.md
 !/test_contextual.py
 !/test_objectives.py
 !/lifecycle.py

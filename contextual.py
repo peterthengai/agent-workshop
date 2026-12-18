@@ -137,6 +137,8 @@ def required(db, actor):
             AND disposition IS NULL ORDER BY rowid""", ()),
         ("ticket", "SELECT ticket,actor FROM reservations WHERE closed IS NULL ORDER BY ticket", ()),
         ("job", "SELECT id,agent,status FROM jobs WHERE status='queued' ORDER BY rowid", ()),
+        ("provider", """SELECT id,provider,state,stale,interrupted FROM packet_status
+            WHERE state NOT IN ('verified','rejected','withdrawn') OR stale ORDER BY id""", ()),
         ("offer", """SELECT id,kind,item,recipient FROM transfers
             WHERE state='offered' ORDER BY rowid""", ()),
         ("unread", """SELECT sender,request FROM messages m WHERE recipient=? AND acknowledged IS NULL

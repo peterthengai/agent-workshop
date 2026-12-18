@@ -4,10 +4,10 @@
 
 One folder represents one installation. A new installation starts with no
 tasks, notes or messages. The initializer refuses existing paths and paths
-inside Git worktrees. It copies nine Python files and generates instruction files
+inside Git worktrees. It copies ten Python files and generates instruction files
 from a common template. Updating the source checkout leaves existing copies
 unchanged. Use the new checkout's restore command
-to migrate a closed schema 1 through 6 snapshot to a separate schema 7 room. Review
+to migrate a closed schema 1 through 7 snapshot to a separate schema 8 room. Review
 custom guidance separately. There is no automatic updater.
 
 The CLI locates work.sqlite3 beside its own script. Operational commands refuse
@@ -74,6 +74,13 @@ A database checkpoint follows each committed mutation. Another writer may
 commit before the snapshot, so the snapshot can include additional changes.
 Recovery verifies SQLite, foreign keys, full-text index consistency and the
 expected checksum. See [operations](OPERATIONS.md) for failure handling.
+
+## Provider boundary
+
+The room imports only built-in data validators. Issuing a packet is a
+single local transition. See [provider contracts](PROVIDERS.md) for the
+separate operator-controlled bridge and the limits of receipt checks.
+The core never imports executable extensions or invokes a model.
 
 ## Remaining boundaries
 
