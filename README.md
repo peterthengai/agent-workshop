@@ -12,6 +12,14 @@ to work managed here. They cannot limit a provider account.
 
 Use synthetic data until you have reviewed the trust boundaries below.
 
+## Compare an existing assistant
+
+Use the [assessment kit and reusable prompt](SELF_ASSESSMENT.md) with a
+separate, approved checkout. Start with the [capability matrix](CAPABILITY_MATRIX.md).
+Run `python -I -B assessment.py baseline` for 17 local synthetic checks.
+Keep completed reports private. The kit does not inspect a live assistant
+or send results to anyone.
+
 ## Resume across sessions
 
 [Continuity and recovery](CONTINUITY.md) covers importing selected files and
@@ -93,3 +101,8 @@ models, read native chat history, or connect to provider APIs.
 Run `python -B -m unittest -v` in the source checkout. Run `python aw.py assess`
 for a short machine-readable report from an isolated synthetic workspace.
 See [design and limitations](DESIGN.md) for the storage contract and roadmap.
+
+## License
+
+Agent Workshop is licensed under the [Apache License, Version 2.0](LICENSE).
+SPDX-License-Identifier: Apache-2.0
