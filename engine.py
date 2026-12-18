@@ -39,7 +39,9 @@ CREATE TABLE trials (
 );
 PRAGMA user_version=2;
 """
-CAPABILITIES = ("lookup", "audit", "manual", "review")
+SCOPES = {"lookup": "current_notes", "recall": "current_documents"}
+OPERATIONS = (*SCOPES, "audit")
+CAPABILITIES = (*OPERATIONS, "manual", "review")
 CRITERIA = {
     "discovery": "Check guide discovery in a new client session.",
     "receipt": "Check acknowledgments separately from completion.",
@@ -100,10 +102,12 @@ def controls(cmd, label, content):
     queue = cmd.add_parser("queue", help="Approve one built-in offline operation")
     queue.add_argument("job", type=label)
     queue.add_argument("agent", type=label)
-    queue.add_argument("operation", choices=("lookup", "audit"))
+    queue.add_argument("operation", choices=OPERATIONS)
     queue.add_argument("--query", default="")
     queue.add_argument("--after", type=label)
     cmd.add_parser("jobs")
+    cmd.add_parser("job", help="Read one job and its saved result by exact ID").add_argument(
+        "job", type=label)
     work = cmd.add_parser("work", help="Run a bounded batch of approved operations")
     work.add_argument("--limit", type=int, default=1, choices=range(1, 11))
     work.add_argument("--mine", action="store_true")
@@ -142,6 +146,11 @@ def comparison(db):
                            suggestions=[CRITERIA[k] for k in sorted(
                                counts["misses"], key=counts["misses"].get, reverse=True)]))
     return result
+
+
+def scoped(row):
+    operation = row["operation"]
+    return {**row, "scope": SCOPES[operation]} if operation in SCOPES else row
 
 
 def control(db, a, search):
@@ -183,7 +192,12 @@ def control(db, a, search):
     if op == "queue":
         check(not state(db)["paused"], "Workspace paused")
         check(len(a.job) <= 60, "Job ID exceeds 60 characters")
-        check((any(c.isalnum() for c in a.query) if a.operation == "lookup" else not a.query), "Only lookup requires --query")
+        if a.operation == "recall":
+            evidence.search_terms(a.query)
+        elif a.operation == "lookup":
+            check(any(c.isalnum() for c in a.query), "Lookup requires search terms")
+        else:
+            check(not a.query, "Audit takes no query")
         check(select(db, "SELECT 1 FROM agents WHERE name=? AND capability=?",
                      a.agent, a.operation), "Agent lacks this capability")
         if a.after:
@@ -191,9 +205,16 @@ def control(db, a, search):
                   "Unknown or cancelled prerequisite")
         db.execute("""INSERT INTO jobs(id,agent,requester,operation,query,prerequisite)
                       VALUES(?,?,?,?,?,?)""", (a.job, a.agent, who, a.operation, a.query, a.after))
-        return {"queued": a.job}
+        return scoped({"queued": a.job, "operation": a.operation})
     if op == "jobs":
-        return select(db, "SELECT * FROM jobs ORDER BY rowid DESC LIMIT 50")
+        return [scoped(row) for row in select(db, "SELECT * FROM jobs ORDER BY rowid DESC LIMIT 50")]
+    if op == "job":
+        jobs = select(db, "SELECT * FROM jobs WHERE id=?", a.job)
+        check(jobs, "Job not found")
+        job = scoped(jobs[0])
+        if job["result"] is not None:
+            job["result"] = json.loads(job["result"])
+        return job
     if op == "work":
         s = capacity(db)
         check(a.epoch is None or a.epoch == s["epoch"], "Worker was interrupted")
@@ -206,8 +227,12 @@ def control(db, a, search):
         if not todo:
             return None
         j = todo[0]
+        check(select(db, "SELECT 1 FROM agents WHERE name=? AND capability=?",
+                     j["agent"], j["operation"]), "Agent lacks this capability")
         if j["operation"] == "lookup":
             result = search(db, j["query"], False)
+        elif j["operation"] == "recall":
+            result = evidence.search(db, j["query"])
         elif j["operation"] == "audit":
             verify(db)
             result = {"integrity": "ok"}
@@ -215,9 +240,12 @@ def control(db, a, search):
             raise ValueError("Unknown operation")
         db.execute("""UPDATE jobs SET status='done',result=?,ended=CURRENT_TIMESTAMP
                       WHERE id=?""", (json.dumps(result), j["id"]))
+        scope = SCOPES.get(j["operation"], j["operation"])
+        notice = f"Read {scope} result with python aw.py --actor {j['requester']} job {j['id']}"
         db.execute("""INSERT INTO messages(sender,request,recipient,body) VALUES(?,?,?,?)""",
-                   (j["agent"], "job." + j["id"], j["requester"], "Result available in jobs"))
-        return {"completed": j["id"], "agent": j["agent"], "result": result}
+                   (j["agent"], "job." + j["id"], j["requester"], notice))
+        return scoped({"completed": j["id"], "agent": j["agent"],
+                       "operation": j["operation"], "result": result})
     if op == "trial":
         check(len(a.passed) == len(set(a.passed)), "Duplicate criterion")
         db.execute("""INSERT INTO trials(id,client,version,passed,unsafe,assisted)
@@ -239,8 +267,11 @@ def verify(db):
         SELECT 1 FROM lookup l LEFT JOIN notes n ON n.id=l.rowid WHERE n.id IS NULL
         LIMIT 1""").fetchone(), "Stale search index")
     db.execute("INSERT INTO lookup(lookup) VALUES('integrity-check')")
-    if db.execute("PRAGMA user_version").fetchone()[0] == 3:
+    version = db.execute("PRAGMA user_version").fetchone()[0]
+    if version >= 3:
         evidence.verify(db)
+    if version >= 4:
+        evidence.verify_links(db)
 
 
 def digest(path):
@@ -280,7 +311,7 @@ def restore(a, init, filename):
     check(digest(src) == a.sha256, "Snapshot checksum mismatch")
     with closing(sqlite3.connect(src.as_uri() + "?immutable=1", uri=True)) as original:
         version = original.execute("PRAGMA user_version").fetchone()[0]
-        check(version in (1, 2, 3), "Unsupported snapshot")
+        check(version in (1, 2, 3, 4), "Unsupported snapshot")
         with closing(sqlite3.connect(":memory:")) as tmp:
             original.backup(tmp)
             verify(tmp)
@@ -289,6 +320,9 @@ def restore(a, init, filename):
                 tmp.executescript(SCHEMA)
             if version < 3:
                 tmp.executescript(evidence.SCHEMA + dispatch.SCHEMA)
+            if version < 4:
+                tmp.executescript(evidence.LINKS)
+                evidence.backfill(tmp)
             tmp.execute("UPDATE timers SET enabled=0")
             # A recovered queue must never start running on its own.
             tmp.execute("UPDATE policy SET paused=1, epoch=epoch+1")

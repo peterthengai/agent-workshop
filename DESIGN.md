@@ -7,7 +7,7 @@ tasks, notes or messages. The initializer refuses existing paths and paths
 inside Git worktrees. It copies five Python files and generates instruction files
 from a common template. Updating the source checkout leaves existing copies
 unchanged. Use the new checkout's restore command
-to migrate a closed schema 1 or 2 snapshot to a separate schema 3 room. Review
+to migrate a closed schema 1, 2 or 3 snapshot to a separate schema 4 room. Review
 custom guidance separately. There is no automatic updater.
 
 The CLI locates work.sqlite3 beside its own script. Operational commands refuse
@@ -22,6 +22,16 @@ cycles. A single conditional update awards a claim only while the prerequisite
 is complete and the task has no owner. Release requires the owner's label.
 Completion requires a nonempty evidence description. A crashed actor can resume
 under the same label. No timeout silently transfers ownership.
+
+**Source corrections.** Completion and document links commit together.
+Each link points to a document row, so importing earlier bytes again still
+creates a new version after an intervening correction. The latest link for
+each task and source name controls readiness. A recursive view propagates
+stale links through completed and open descendants. Claim and finish check
+that view inside the write transaction. Release remains available. Review
+appends a link with the reviewer and proof. It preserves completion text,
+time, earlier links and bookmarks. The reviewer must check downstream
+conclusions before clearing the originating link. See [operations](OPERATIONS.md).
 
 **Notes.** A correction references an earlier note and preserves its text.
 Only the latest revision appears in default searches. A note can have at most

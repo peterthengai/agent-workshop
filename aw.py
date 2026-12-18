@@ -14,7 +14,7 @@ import dispatch
 import evidence
 import vault
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 SOURCE = Path(__file__).resolve()
 DB = "work.sqlite3"
 SCHEMA = """
@@ -63,6 +63,10 @@ Run commands from this directory. Replace ACTOR with that name.
 Review brief and status before starting. Verify the source and its current
 version before relying on a bookmark. Use find for manual notes and recall
 for imported evidence. A listed skill or connector grants no permissions.
+When finishing work based on an import, add --document NAME SHA256 for each
+current source. Stop on blocked tasks even if claimed. Inspect show TASK for
+each ID in blocked_by and have an authorized reviewer recheck the evidence.
+Use job ID for a saved worker result. Check its scope and current sources.
 Acknowledge a local delegation, then reply with a result and --proof.
 Only an operator may forward a packet to a separately authorized thread.
 Check the completed turn against the exact request before confirming it. Respect a paused room. Only the operator
@@ -97,7 +101,7 @@ def init(root):
     for name in ("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", "PROMPT.md"):
         (root / name).write_text(GUIDE, encoding="utf-8")
     with closing(sqlite3.connect(root / DB)) as con:
-        con.executescript(SCHEMA + engine.SCHEMA + evidence.SCHEMA + dispatch.SCHEMA)
+        con.executescript(SCHEMA + engine.SCHEMA + evidence.SCHEMA + dispatch.SCHEMA + evidence.LINKS)
     return {"initialized": True, "version": VERSION}
 
 
@@ -105,17 +109,29 @@ def rows(db, sql, *args):
     return [dict(row) for row in db.execute(sql, args)]
 
 
-def resume(db, actor):
+def task_states(db, task=None):
     tasks = rows(db, """
-        SELECT t.id,t.title,t.dependency,t.owner,
-          CASE WHEN t.owner IS NOT NULL THEN 'claimed'
-               WHEN d.id IS NOT NULL AND d.evidence IS NULL THEN 'blocked'
-               ELSE 'ready' END AS status
+        SELECT t.id,t.title,t.dependency,t.owner,group_concat(b.origin) AS blocked_by,
+          CASE WHEN count(b.origin)>0 OR (d.id IS NOT NULL AND d.evidence IS NULL) THEN 'blocked'
+               WHEN t.evidence IS NOT NULL THEN 'done'
+               WHEN t.owner IS NOT NULL THEN 'claimed' ELSE 'ready' END AS status
         FROM tasks t LEFT JOIN tasks d ON d.id=t.dependency
-        WHERE t.evidence IS NULL ORDER BY t.id""")
+        LEFT JOIN task_blocks b ON b.task=t.id
+        WHERE (? IS NULL AND t.evidence IS NULL) OR t.id=?
+        GROUP BY t.id ORDER BY t.id""", task, task)
+    for row in tasks:
+        origins = row["blocked_by"]
+        row["blocked_by"] = sorted(map(int, origins.split(","))) if origins else []
+    return tasks
+
+
+def resume(db, actor):
+    tasks = task_states(db)
     inbox = rows(db, """SELECT * FROM messages WHERE recipient=?
                         AND acknowledged IS NULL ORDER BY rowid""", actor)
-    return {"tasks": tasks, "inbox": inbox}
+    stale = rows(db, """SELECT task,name,sha,current_sha FROM source_history
+                        WHERE latest AND superseded ORDER BY task,name""")
+    return {"tasks": tasks, "inbox": inbox, "task_review": stale}
 
 
 
@@ -143,6 +159,7 @@ def execute(db, a):
         engine.capacity(db)
         cur = db.execute("""
             UPDATE tasks SET owner=? WHERE id=? AND owner IS NULL
+            AND id NOT IN (SELECT task FROM task_blocks)
             AND (dependency IS NULL OR dependency IN
                 (SELECT id FROM tasks WHERE evidence IS NOT NULL))
             """, (actor, a.task))
@@ -150,6 +167,8 @@ def execute(db, a):
         return {"claimed": a.task, "owner": actor}
     if op in ("finish", "release"):
         if op == "finish":
+            require(not db.execute("SELECT 1 FROM task_blocks WHERE task=?", (a.task,)).fetchone(),
+                    "Task blocked by revised evidence. Review the source task first")
             sql = "SET evidence=?, completed=CURRENT_TIMESTAMP"
             args = (a.evidence, a.task, actor)
         else:
@@ -158,11 +177,14 @@ def execute(db, a):
         cur = db.execute("UPDATE tasks " + sql +
                          " WHERE id=? AND owner=? AND evidence IS NULL", args)
         require(cur.rowcount == 1, "Only the current owner can update an active task")
-        return {"task": a.task, "status": "done" if op == "finish" else "ready"}
+        if op == "finish":
+            evidence.link_completion(db, a)
+        return {"task": a.task, "status": task_states(db, a.task)[0]["status"]}
     if op == "show":
         result = rows(db, "SELECT * FROM tasks WHERE id=?", a.task)
         require(result, "Task not found")
-        return result[0]
+        return {**result[0], **task_states(db, a.task)[0],
+                "sources": rows(db, "SELECT * FROM source_history WHERE task=? ORDER BY id", a.task)}
     if op == "note":
         cur = db.execute("INSERT INTO notes(author,source,body,supersedes) VALUES(?,?,?,?)",
                          (actor, a.source, a.body, a.supersedes))
@@ -225,6 +247,8 @@ def parser():
         task.add_argument("task", type=int)
         if name == "finish":
             task.add_argument("--evidence", type=content, required=True)
+            task.add_argument("--document", nargs=2, action="append", default=[],
+                              metavar=("NAME", "SHA256"), help="Link a current source (repeatable)")
     note = cmd.add_parser("note", help="Save an attributed observation")
     note.add_argument("body", type=content)
     note.add_argument("--source", type=content, required=True)
@@ -265,14 +289,15 @@ def run(root, argv):
     with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=8)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
-        require(db.execute("PRAGMA user_version").fetchone()[0] == 3, "Unknown schema")
+        require(db.execute("PRAGMA user_version").fetchone()[0] == 4,
+                "Expected schema 4. Restore a verified snapshot into a new directory to upgrade")
         if a.command == "backup":
             return vault.backup(root, db, a.vault, engine)
-        if a.command in evidence.READS | dispatch.READS:
-            return execute(db, a)
         if a.command == "checkpoint":
             return engine.checkpoint(db, root)
-        if a.command in {"show", "resume", "find", "sent", "agents", "jobs", "status", "compare"}:
+        reads = {"show", "resume", "find", "sent", "agents", "jobs", "job", "status", "compare"}
+        if a.command in reads | evidence.READS | dispatch.READS:
+            db.execute("BEGIN")
             return execute(db, a)
         results = []
         for _ in range(a.limit if a.command == "work" else 1):
