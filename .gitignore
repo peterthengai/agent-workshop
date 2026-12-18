@@ -1,0 +1,7 @@
+*
+!/.gitignore
+!/README.md
+!/aw.py
+!/test_aw.py
+!/EVALUATION.md
+!/DESIGN.md

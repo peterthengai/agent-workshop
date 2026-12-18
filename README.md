@@ -1,0 +1,84 @@
+# Agent Workshop
+
+Let one assistant leave evidence and a task for another without copying a chat.
+A small Python CLI stores the handoff in a private folder on one computer.
+It works offline and makes no network calls.
+
+**0.1.0 · experimental.** Python 3.10+ with SQLite FTS5. No package installation,
+API keys, or background processes. Tested on Windows with Python 3.14.
+Use synthetic data until you have reviewed the trust boundaries below.
+
+## Try it in two minutes
+
+From a local clone, choose a **new sibling folder** outside any Git checkout.
+Use `python3` if your platform requires it.
+
+```sh
+python aw.py assess
+python aw.py init ../example-room
+cd ../example-room
+python aw.py --actor scout add "Check the opening time"
+python aw.py --actor scout claim 1
+python aw.py --actor scout note "Museum opens at 10" --source "fictional brochure, page 2"
+python aw.py --actor scout finish 1 --evidence "Note 1, brochure page 2"
+python aw.py --actor scout add "Review the opening time" --after 1
+python aw.py --actor scout send reviewer museum-1 "Review task 2 and note 1"
+```
+
+Open the same **example-room** folder in a second session. Try a different
+assistant or use another terminal.
+
+```sh
+python aw.py --actor reviewer resume
+python aw.py --actor reviewer ack scout museum-1
+python aw.py --actor reviewer claim 2
+python aw.py --actor reviewer find "museum"
+python aw.py --actor reviewer note "Museum opens at 11" --source "fictional correction, page 3" --supersedes 1
+python aw.py --actor reviewer finish 2 --evidence "Checked corrected time in note 2"
+python aw.py --actor scout sent
+python aw.py --actor scout show 2
+python aw.py --actor scout find "museum" --history
+```
+
+The sender can see when the reviewer acknowledged the request and separately
+inspect the completed task. The current answer is 11. History retains both times.
+`resume` shows outstanding work across the room and unread messages for the named
+actor. Use `release ID` to return your own unfinished task to the queue.
+
+## Connect an assistant
+
+Open the initialized folder as the working directory. Each new folder contains
+a copy of the CLI, an empty database, and the same instructions in four formats.
+Give each participant a distinct, stable actor name.
+
+| Client | Entry point in the new folder |
+| --- | --- |
+| [Codex](https://developers.openai.com/codex/guides/agents-md/) | AGENTS.md |
+| [Claude Code](https://code.claude.com/docs/en/memory) | CLAUDE.md |
+| [GitHub Copilot](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-custom-instructions) | .github/copilot-instructions.md or AGENTS.md |
+| Local models or another CLI host | Supply PROMPT.md as context. Run commands manually if the model has no tool access. |
+
+Ask the assistant to report its active instructions before trying the
+[comparison exercise](EVALUATION.md). Discovery depends on the client, version
+and enabled features. These are instruction files. The CLI does not launch
+models, read native chat history, or connect to provider APIs.
+
+## Before using real information
+
+- Keep each trust domain in a separate private directory on local storage.
+  Restrict access with your operating system. The SQLite file is plaintext.
+- Anyone who can edit the folder can read all records, choose any actor or
+  change the CLI. Actor labels coordinate trusted collaborators. They do not
+  authenticate them.
+- A cloud assistant may send its context, tool output and commands to a provider.
+  Commands may also enter shell history. Use approved inputs only.
+- Keep state, exports, logs and local customizations out of source control.
+  The generated ignore file is a precaution. It cannot prevent deliberate uploads.
+- Check the evidence yourself. A completed task records an assertion.
+  It does not prove that an action took place.
+
+## Development
+
+Run `python -B -m unittest -v` in the source checkout. Run `python aw.py assess`
+for a short machine-readable report from an isolated synthetic workspace.
+See [design and limitations](DESIGN.md) for the storage contract and roadmap.
