@@ -39,7 +39,7 @@ CREATE VIEW task_blocks AS
  SELECT task,origin FROM blocked;
 """
 
-KEYED = {"goal", "requirement", "add", "note", "register", "reserve", "queue", "trial", "every", "ingest", "pin"}
+KEYED = {"insight", "goal", "requirement", "add", "note", "register", "reserve", "queue", "trial", "every", "ingest", "pin"}
 ACTIONS = {"claim", "finish", "release", "revoke", "verify", "review"}
 
 

@@ -10,6 +10,7 @@ import dispatch
 import recovery
 import lifecycle
 import objectives
+import contextual
 from contextlib import closing
 from pathlib import Path
 
@@ -319,7 +320,7 @@ def restore(a, init, filename):
     check(digest(src) == a.sha256, "Snapshot checksum mismatch")
     with closing(sqlite3.connect(src.as_uri() + "?immutable=1", uri=True)) as original:
         version = original.execute("PRAGMA user_version").fetchone()[0]
-        check(version in (1, 2, 3, 4, 5, 6), "Unsupported snapshot")
+        check(version in (1, 2, 3, 4, 5, 6, 7), "Unsupported snapshot")
         with closing(sqlite3.connect(":memory:")) as tmp:
             original.backup(tmp)
             verify(tmp)
@@ -335,6 +336,8 @@ def restore(a, init, filename):
                 tmp.executescript(lifecycle.SCHEMA + recovery.SCHEMA)
             if version < 6:
                 tmp.executescript(objectives.SCHEMA)
+            if version < 7:
+                tmp.executescript(contextual.SCHEMA)
             recovery.suspend(tmp, "restore", restore=True)
             tmp.execute("UPDATE timers SET enabled=0")
             # A recovered queue must never start running on its own.

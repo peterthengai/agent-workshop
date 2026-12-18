@@ -7,6 +7,8 @@
 !/DESIGN.md
 !/engine.py
 !/objectives.py
+!/contextual.py
+!/test_contextual.py
 !/test_objectives.py
 !/lifecycle.py
 !/recovery.py

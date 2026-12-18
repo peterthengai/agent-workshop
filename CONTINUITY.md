@@ -17,6 +17,69 @@ bookmarks. Review stale bookmarks against newer evidence. Check finished
 requests in `deliveries`. A full transcript is unnecessary. A missed source
 cannot be detected unless someone registered or checked it.
 
+## Bounded startup
+
+```sh
+python aw.py --actor reader startup --budget 4096 --query ferry
+python aw.py --actor reader startup --full --query ferry
+python aw.py --actor reader detail passage 1
+python aw.py --actor reader detail document timetable
+python aw.py --actor reader changes --limit 20
+python aw.py --actor reader changes --after CURSOR
+```
+
+A single read transaction covers restrictions, unresolved work and selection.
+One unit reserves one compact ASCII JSON byte, including two bytes for the
+line ending. This conservative token estimate works for common byte-based
+tokenizers. It excludes host prompts, wrappers and tool overhead. Reserve
+those separately and verify the actual provider limit. The minimum is 128.
+The ordinary brief command retains its unbounded compatibility format.
+
+`missing` counts omitted mandatory records and `omitted` counts skipped
+optional groups. `overflow` flags either case. **Stop if missing is nonzero.**
+Inspect startup --full with the same query outside a constrained prompt.
+Missing mandatory records suppress all optional selections. Goals, candidate
+work, reviewed lessons, decisions, assumptions and preferences are contextual.
+Policy, user instructions and technical dependencies stay visible even for
+older goal revisions. Resolve conflicts with the operator. None grant authority.
+
+Queries use current imports including skills and workflows, current manual
+notes and matching curated context. Without a query the selection uses
+current pins instead of all source passages. Identical bodies share a group
+with multiple references. Use detail for a passage, document, note, insight
+or requirement. For preference and suggestion references use detail requirement.
+Use objective for a goal, show for a task, job for a worker result and
+deliveries, holds, offers, status and resume for the corresponding live state.
+Source IDs identify versions even if a subsequent command sees a newer room.
+A budget bounds the response, not database work or memory for broad matches.
+
+The change feed covers documents, notes, insights and requirements. It is
+an incremental refresh of current state, not a historical event transcript.
+Apply upserts by kind and item. Remove replaced rows from current views.
+Repeated changes within a page coalesce. Keep following the returned cursor
+while more is true. Store cursors only after applying a page. Unknown cursors
+require a fresh read. A restored branch can lack later changes. Reread live
+controls and tasks on every startup regardless of the content cursor.
+
+## Decisions, assumptions and lessons
+
+```sh
+python aw.py --actor author insight assumption "Ferry runs daily" --document timetable CURRENT_SHA
+python aw.py --actor author insight decision "Use ferry" --document timetable CURRENT_SHA
+python aw.py --actor author insight lesson "Check holiday exceptions" --document timetable CURRENT_SHA
+python aw.py --actor reviewer promote 3 --outcome approve --proof "Checked exceptions in line 5"
+python aw.py --actor reader insights --history
+python aw.py --actor reader detail insight 1
+python aw.py --actor author reconsider 1 "Weekdays only" --document timetable NEW_SHA --proof "Rechecked line 4"
+```
+
+Use a current name and full digest. Each record retains author and document
+version. Insight creation accepts --key. A revision removes stale entries
+from selection and requests reconsideration. Reconsideration creates a new
+linked row with proof. An independent label must approve or reject a pending
+current lesson. Replacements need new review. Adoption adds inert reference
+text only. It cannot edit guides, authorize actions or run extensions.
+
 ## Preserve evidence
 
 Create a UTF-8 file named timetable.txt with two lines
