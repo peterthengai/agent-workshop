@@ -25,6 +25,8 @@ class Lifecycle(unittest.TestCase):
         aw.init(self.room)
 
     def act(self, *args, who="op"):
+        if args[0] in ("verify", "review") and "--submission" not in args:
+            args = (*args, "--submission", self.act("show", args[1])["submission"])
         return aw.run(self.room, ["--actor", who, *map(str, args)])
 
     def race(self, *calls):
@@ -90,7 +92,7 @@ class Lifecycle(unittest.TestCase):
     def test_claim_revocation_and_same_actor(self):
         self.act("add", "Plan")
         old = self.act("claim", 1)["claim"]
-        self.act("revoke", 1, "--claim", old, "--proof", "cancelled", who="manager")
+        self.act("revoke", 1, "--claim", old, "--proof", "cancelled")
         current = self.act("claim", 1)["claim"]
         for args in [(), ("--claim", old)]:
             with self.assertRaises(ValueError):
@@ -125,7 +127,9 @@ class Lifecycle(unittest.TestCase):
             if outcome == "reject":
                 self.assertEqual(self.act("show", 3)["status"], "blocked")
         self.assertIn("original", [r["proof"] for r in self.act("show", 1)["history"]])
-        self.assertEqual(self.act("show", 3)["status"], "claimed")
+        self.assertTrue(self.act("show", 2)["obsolete"])
+        self.assertEqual(self.act("show", 3)["status"], "blocked")
+        self.assertIsNone(self.act("show", 3)["claim"])
 
     def snapshot(self):
         receipt = self.act("checkpoint")

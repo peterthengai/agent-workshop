@@ -74,6 +74,17 @@ Use rejected or uncertain when warranted. An uncertain check can be
 revisited. Provider verification never gives task acceptance, updates a
 source or promotes a lesson. Use the separate task workflow.
 
+## Late evidence
+
+Normal task completion ends claim authority while leaving a reported
+receipt available for independent historical checking. Inspect stale and
+interrupted separately. Use `observe REQUEST RECEIPT_FILE` to append later
+evidence for the same issued request and provider run. This preserves the
+original receipt and observation history and never reissues a packet.
+Check the latest receipt_digest independently. Old verification cannot
+authorize a new observation or an external action. The local adapter
+checks deterministic prompt size before reservation and issue.
+
 ## Wire formats and compatibility
 
 - Packet JSON contains exactly payload and digest. Payload fields are

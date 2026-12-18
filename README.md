@@ -4,7 +4,7 @@ Let one assistant leave evidence and a task for another without copying a chat.
 A small Python CLI stores the handoff in a private folder on one computer.
 It works offline and makes no network calls.
 
-**0.8.0 · experimental.** Python 3.10+ with SQLite FTS5. No package installation,
+**0.9.0 · experimental.** Python 3.10+ with SQLite FTS5. No package installation,
 API keys, or background processes. Tested on Windows with Python 3.14.
 Use [operations](OPERATIONS.md) for agent discovery, bounded work, local model
 review, spending controls, emergency stop and recovery. The controls only apply
@@ -26,9 +26,15 @@ or send results to anyone.
 chat excerpts, tracing decisions to source lines, receiving requests, checking
 host receipts, testing retrieval and restoring from incremental backups.
 Existing installations must [restore into a new folder](OPERATIONS.md#recover-or-upgrade)
-to upgrade to schema 8. Restored work can require reconciliation even after
+to upgrade to schema 9. Restored work can require reconciliation even after
 restart. See [operations](OPERATIONS.md) for creation keys, claim IDs,
 verification, explicit review outcomes and the recovery procedure.
+
+## Exact review
+
+Use the submission digest from `show ID` on every verification and decision.
+A prerequisite or note correction invalidates derived work. Follow the
+[revalidation procedure](OPERATIONS.md#immutable-results) before release.
 
 ## Startup and learning
 

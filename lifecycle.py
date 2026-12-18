@@ -4,6 +4,7 @@ import uuid
 
 import evidence
 import objectives
+import validity
 from evidence import require
 
 SCHEMA = """
@@ -99,8 +100,9 @@ def commands(cmd, label, content):
 
 
 def event(db, task, actor, action, proof="", claim=None):
-    db.execute("INSERT INTO events(task,actor,action,proof,claim) VALUES(?,?,?,?,?)",
-               (task, actor, action, proof, claim))
+    db.execute("""INSERT INTO events(task,actor,action,proof,claim,submission)
+                  SELECT id,?,?,?,?,submission FROM tasks WHERE id=?""",
+               (actor, action, proof, claim, task))
 
 
 def check_owner(db, t, a):
@@ -121,8 +123,9 @@ def claim(db, t, a, capacity):
             "Task is not available for this claim")
     objectives.available(db, a.task)
     token = uuid.uuid4().hex
-    db.execute("""UPDATE tasks SET owner=?,claim=?,evidence=NULL,completed=NULL,stage=?
+    db.execute("""UPDATE tasks SET owner=?,claim=?,submission=NULL,evidence=NULL,completed=NULL,stage=?
                   WHERE id=?""", (a.actor, token, "reworking" if rework else "open", a.task))
+    validity.consume(db, a.task)
     event(db, a.task, a.actor, "claim", claim=token)
     return {"claimed": a.task, "owner": a.actor, "claim": token}
 
@@ -132,16 +135,22 @@ def finish(db, t, a):
     require(not db.execute("""SELECT 1 FROM task_blocks WHERE task=? AND origin!=?""",
                            (a.task, a.task)).fetchone(), "Task blocked by prerequisite")
     evidence.link_completion(db, a)
+    validity.cite(db, a.task, a.evidence, a.note)
     stage = "uncertain" if a.uncertain else "submitted" if t["consequential"] else "done"
     db.execute("""UPDATE tasks SET stage=?,claim=NULL,evidence=?,completed=CURRENT_TIMESTAMP,
                   consequential=? WHERE id=?""",
                (stage, a.evidence, int(stage != "done"), a.task))
     db.execute("UPDATE transfers SET state='expired' WHERE kind='task' AND generation=? AND state='offered'", (t["claim"],))
+    sha = validity.seal(db, a.task, "finish", a.actor)
     event(db, a.task, a.actor, stage, a.evidence, t["claim"])
-    return {"task": a.task, "status": stage}
+    return {"task": a.task, "status": stage, "submission": sha}
 
 
 def decide(db, t, a):
+    require(t["submission"] == a.submission, "Stale or unknown submission")
+    if a.command == "verify" or (a.outcome == "approve" and not a.document):
+        require(not db.execute("SELECT 1 FROM obsolete WHERE task=?", (a.task,)).fetchone(),
+                "Revalidate changed prerequisites or notes first")
     require(t["evidence"] and t["stage"] not in ("revision", "rejected", "cancelled"),
             "Expected a submitted result. Rework a negative decision first")
     require(not db.execute("SELECT 1 FROM task_blocks WHERE task=? AND origin!=?",
@@ -162,10 +171,11 @@ def decide(db, t, a):
             require(stage != "uncertain", "Resolve uncertain execution first")
             stage = "revision" if a.outcome == "request-revision" else "rejected"
         elif a.document:
+            require(a.actor != t["owner"], "Source changes need independent review")
             db.execute("INSERT INTO task_sources(task,doc,actor,proof) VALUES(?,?,?,?)",
                        (a.task, doc, a.actor, a.proof))
             # Refreshing a source cannot certify a consequential result.
-            if t["consequential"] and stage != "uncertain":
+            if stage != "uncertain":
                 stage = "submitted"
         else:
             require(stage == "verified" and not stale, "Need current verified evidence")
@@ -177,7 +187,10 @@ def decide(db, t, a):
     if getattr(a, "document", None):
         action = "source-" + action + " " + name + " " + sha
     event(db, a.task, a.actor, action, a.proof)
-    return {"task": a.task, "stage": stage, "outcome": a.outcome}
+    sha = a.submission
+    if getattr(a, "document", None) and a.outcome == "approve":
+        sha = validity.seal(db, a.task, "source review", a.actor, a.proof)
+    return {"task": a.task, "stage": stage, "outcome": a.outcome, "submission": sha}
 
 
 def execute(db, a, capacity, interrupt):
@@ -192,6 +205,7 @@ def execute(db, a, capacity, interrupt):
         if a.command == "release":
             check_owner(db, t, a)
         else:
+            validity.control(db, a.task, a.actor)
             require(t["claim"] == a.claim, "Missing or stale claim ID")
         interrupt(db, a.task, a.actor, a.command, getattr(a, "proof", ""))
         blocked = db.execute("SELECT 1 FROM task_blocks WHERE task=?", (a.task,)).fetchone()

@@ -67,6 +67,14 @@ def local(a):
                and current["state"] == "prepared", "Expected your fresh local request")
     aw.require(any(row["name"] == a.actor for row in call("agents", "--capability", "review")),
                "Register a local review actor")
+    source = call("detail", "passage", str(current["passage"]))
+    preview = {"schema": providers.PROTOCOL, "request": a.request, "nonce": current["nonce"],
+               "provider": "local", "capability": current["capability"], "guide": "PROMPT.md",
+               "authorized": False, "question": current["question"],
+               "source": {"name": source["name"], "sha": source["sha"], "passage": source["id"],
+                          "line": source["line"], "body": source["body"]}}
+    prompt = render({"payload": preview, "digest": current["digest"]})
+    aw.require(len(prompt.encode()) <= 3000, "Local prompt too large. Narrow the input")
     epoch = call("reserve", a.ticket, "--tokens", "4352", "--micros", "0")["epoch"]
 
     def alive():
@@ -76,8 +84,7 @@ def local(a):
 
     try:
         packet = call("issue", a.request)
-        prompt = render(packet)
-        aw.require(len(prompt.encode()) <= 3000, "Local prompt too large. Withdraw and narrow the input")
+        aw.require(render(packet) == prompt, "Request changed during preflight")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "input.txt"
             path.write_text(prompt, encoding="utf8")

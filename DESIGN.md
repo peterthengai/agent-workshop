@@ -4,10 +4,10 @@
 
 One folder represents one installation. A new installation starts with no
 tasks, notes or messages. The initializer refuses existing paths and paths
-inside Git worktrees. It copies ten Python files and generates instruction files
+inside Git worktrees. It copies eleven Python files and generates instruction files
 from a common template. Updating the source checkout leaves existing copies
 unchanged. Use the new checkout's restore command
-to migrate a closed schema 1 through 7 snapshot to a separate schema 8 room. Review
+to migrate a closed schema 1 through 8 snapshot to a separate schema 9 room. Review
 custom guidance separately. There is no automatic updater.
 
 The CLI locates work.sqlite3 beside its own script. Operational commands refuse

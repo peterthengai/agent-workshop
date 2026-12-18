@@ -12,6 +12,7 @@ import lifecycle
 import objectives
 import contextual
 import providers
+import validity
 from contextlib import closing
 from pathlib import Path
 
@@ -284,6 +285,8 @@ def verify(db):
         objectives.verify(db)
     if version >= 8:
         providers.verify(db)
+    if version >= 9:
+        validity.verify(db)
 
 
 def digest(path):
@@ -306,7 +309,17 @@ def checkpoint(db, root):
         copy.rollback()
         version = copy.execute("PRAGMA user_version").fetchone()[0]
     sha = digest(temp)
-    path = folder / (key + ".sqlite3")
+    path = folder / (sha + ".sqlite3")
+    if path.exists() or path.with_suffix(".json").exists():
+        receipt = {"file": path.name, "sha256": sha, "schema": version}
+        try:
+            if (not path.is_symlink() and not path.with_suffix(".json").is_symlink()
+                    and digest(path) == sha and json.loads(path.with_suffix(".json").read_bytes()) == receipt):
+                temp.unlink()
+                return receipt
+        except (ValueError, OSError):
+            pass
+        path = folder / (key + ".sqlite3")
     os.rename(temp, path)
     receipt = {"file": path.name, "sha256": sha, "schema": version}
     with path.with_suffix(".json").open("x", encoding="utf-8") as f:
@@ -323,7 +336,7 @@ def restore(a, init, filename):
     check(digest(src) == a.sha256, "Snapshot checksum mismatch")
     with closing(sqlite3.connect(src.as_uri() + "?immutable=1", uri=True)) as original:
         version = original.execute("PRAGMA user_version").fetchone()[0]
-        check(version in (1, 2, 3, 4, 5, 6, 7, 8), "Unsupported snapshot")
+        check(version in (1, 2, 3, 4, 5, 6, 7, 8, 9), "Unsupported snapshot")
         with closing(sqlite3.connect(":memory:")) as tmp:
             original.backup(tmp)
             verify(tmp)
@@ -343,6 +356,8 @@ def restore(a, init, filename):
                 tmp.executescript(contextual.SCHEMA)
             if version < 8:
                 tmp.executescript(providers.SCHEMA)
+            if version < 9:
+                validity.migrate(tmp, getattr(a, "actor", None) or "operator")
             providers.expire(tmp, "restore")
             recovery.suspend(tmp, "restore", restore=True)
             tmp.execute("UPDATE timers SET enabled=0")

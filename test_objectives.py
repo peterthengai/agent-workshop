@@ -17,6 +17,8 @@ class RoomCase(unittest.TestCase):
         aw.init(self.room)
 
     def act(self, *args, who="op"):
+        if args[0] in ("verify", "review") and "--submission" not in args:
+            args = (*args, "--submission", self.act("show", args[1])["submission"])
         return aw.run(self.room, ["--actor", who, *map(str, args)])
 
     def goal(self):

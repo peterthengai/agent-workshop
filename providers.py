@@ -37,13 +37,13 @@ GUIDES = {"codex": "AGENTS.md", "claude": "CLAUDE.md",
           "copilot": ".github/copilot-instructions.md", "local": "PROMPT.md"}
 CAPS = ("extract", "summarize", "review")
 READS = {"providers", "packet"}
-WRITES = {"extension", "prepare", "issue", "record", "check-result", "withdraw"}
+WRITES = {"extension", "prepare", "issue", "record", "observe", "check-result", "withdraw"}
 
 
 def commands(cmd, label, content):
     cmd.add_parser("providers", help="List offline adapter contracts")
     cmd.add_parser("extension").add_argument("manifest", type=Path)
-    for op in ("prepare", "issue", "packet", "record", "check-result", "withdraw"):
+    for op in ("prepare", "issue", "packet", "record", "observe", "check-result", "withdraw"):
         p = cmd.add_parser(op)
         p.add_argument("packet", type=label)
         if op == "prepare":
@@ -53,7 +53,7 @@ def commands(cmd, label, content):
             p.add_argument("--passage", type=int, required=True)
             p.add_argument("--task", type=int)
             p.add_argument("--claim", type=label)
-        if op == "record":
+        if op in ("record","observe"):
             p.add_argument("receipt", type=Path)
         if op == "check-result":
             p.add_argument("--outcome", choices=("verified", "rejected", "uncertain"), required=True)
@@ -150,6 +150,8 @@ def expire(db, reason=None):
     for key, state in db.execute("""SELECT id,state FROM packet_status
              WHERE state IN ('prepared','issued','reported','uncertain')
              AND (? IS NOT NULL OR stale OR interrupted)""", (reason,)).fetchall():
+        if reason is None and state in ("reported","uncertain"):
+            continue
         log(db, key, "room", "withdrawn" if state == "prepared" else "interrupted",
             reason or "Claim or source changed")
 
@@ -215,13 +217,35 @@ def execute(db, a):
         if info["receipt"]:
             info["receipt"] = json.loads(info["receipt"])
             info["receipt_digest"] = digest(info["receipt"])
+        observations = rows(db, "SELECT * FROM observations WHERE packet=? ORDER BY id", a.packet)
+        for entry in observations:
+            entry["receipt"] = json.loads(entry["receipt"])
+        info["observations"] = observations
+        info["current_authority"] = False
+        if observations:
+            info["receipt_digest"] = observations[-1]["digest"]
         info["events"] = rows(db, "SELECT * FROM packet_events WHERE packet=? ORDER BY id", a.packet)
         info["authorized"] = False
         return info
     if op == "withdraw":
         require(row["actor"] == a.actor and state in ("prepared", "issued"), "No active request")
         return log(db, a.packet, a.actor, "withdrawn" if state == "prepared" else "interrupted", a.proof)
-    require(not row["stale"] and not row["interrupted"], "Stale evidence or claim")
+    if op in ("issue", "record"):
+        require(not row["stale"] and not row["interrupted"], "Stale evidence or claim")
+    if op == "observe":
+        doc = validate_receipt(read_json(a.receipt), row["provider"], a.packet, row["digest"])
+        sha = digest(doc)
+        require(state not in ("prepared","withdrawn"), "No issued operation")
+        require(not row["run"] or row["run"] == doc["run"], "Different provider run")
+        if db.execute("SELECT 1 FROM observations WHERE digest=?", (sha,)).fetchone():
+            return {"request": a.packet, "state": state, "duplicate": True}
+        if not row["run"]:
+            require(not db.execute("SELECT 1 FROM packets WHERE provider=? AND run=?",
+                                   (row["provider"], doc["run"])).fetchone(), "Run already used")
+            db.execute("UPDATE packets SET run=? WHERE id=?", (doc["run"], a.packet))
+        db.execute("INSERT INTO observations(packet,digest,receipt,actor) VALUES(?,?,?,?)",
+                   (a.packet, sha, canonical(doc), a.actor))
+        return log(db, a.packet, a.actor, "reported", sha)
     if op == "issue":
         require(row["actor"] == a.actor and state == "prepared", "Request unavailable")
         packet = {"payload": envelope(db, row), "digest": row["digest"]}
@@ -238,11 +262,16 @@ def execute(db, a):
                                (row["provider"], doc["run"])).fetchone(), "Run already used")
         db.execute("UPDATE packets SET receipt=?,run=?,recorded_by=? WHERE id=?",
                    (canonical(doc), doc["run"], a.actor, a.packet))
+        db.execute("INSERT INTO observations(packet,digest,receipt,actor) VALUES(?,?,?,?)",
+                   (a.packet, digest(doc), canonical(doc), a.actor))
         return log(db, a.packet, a.actor, "reported", digest(doc))
     require(state in ("reported", "uncertain") and a.actor not in (row["actor"], row["recorded_by"]),
             "An independent checker and a reported receipt are required")
-    receipt = json.loads(row["receipt"])
+    latest = db.execute("SELECT receipt,actor FROM observations WHERE packet=? ORDER BY id DESC",
+                        (a.packet,)).fetchone()
+    require(latest and latest["actor"] != a.actor, "Observer cannot verify their own evidence")
+    receipt = json.loads(latest["receipt"])
     require(a.digest == digest(receipt), "Inspect the exact current receipt first")
     require(a.outcome != "verified" or receipt["status"] == "completed",
             "Only a reported completion can be verified")
-    return log(db, a.packet, a.actor, a.outcome, a.proof)
+    return log(db, a.packet, a.actor, a.outcome, a.digest + " " + a.proof)

@@ -68,7 +68,7 @@ must stop any external effects separately.
 Use `depend TASK PREREQUISITE` on an unclaimed open task to add an edge.
 Cycles fail transactionally. All prerequisites must be current. Use repeatable
 `--resource NAME` for shared local resources. Claims check all names in the
-same transaction. Claims, uncertain or submitted results and held consequential
+same transaction. Claims, uncertain, submitted or verified results and held consequential
 work reserve their names. Reconcile holds before resolving conflicts.
 
 Use `offer goal NAME ACTOR` or the task form above, then `offers` and
@@ -112,8 +112,8 @@ For the consequential task above, substitute its task number and the exact
 ```sh
 python aw.py --actor worker claim 1
 python aw.py --actor worker finish 1 --claim CLAIM_ID --evidence "Manifest saved as revision 8"
-python aw.py --actor checker verify 1 --outcome verified --proof "Opened revision 8 and matched all rows"
-python aw.py --actor operator review 1 --outcome approve --proof "Approved the independently checked revision"
+python aw.py --actor checker verify 1 --submission DIGEST --outcome verified --proof "Opened revision 8 and matched all rows"
+python aw.py --actor operator review 1 --submission DIGEST --outcome approve --proof "Approved the independently checked revision"
 python aw.py --actor operator show 1
 ```
 
@@ -201,6 +201,41 @@ Worker responses and job reads identify `current_notes` or
 current versions at execution time. A miss says nothing about other sources
 or history. Neither search falls back to the other.
 
+## Immutable results
+
+Use the exact submission digest returned by finish or inspected in show.
+Replace DIGEST in the examples. Each attempt has a new identity even when
+the text is identical. Decisions record the digest. Rework preserves the
+old submission and invalidates late claim IDs and decisions. Cite current
+manual notes with repeatable `--note ID`. Recognized note references such
+as "note 3" also link existing notes. Arbitrary prose cannot establish a link.
+
+Claim captures the current prerequisite submissions. Superseded notes or
+changed prerequisites block derived results and expire downstream claims.
+This supersedes automatic resumption after upstream review. Check `show ID`
+for obsolete, submissions, current_inputs and basis. Rework incorrect results.
+Only if the old conclusion still holds may an independent reviewer use
+
+```sh
+python aw.py --actor checker revalidate 2 --submission OLD_DIGEST --basis CURRENT_BASIS --proof "Both terminals have the same fare under tariff 5"
+```
+
+This creates a new submission. Verify and approve that new digest. Source
+approval also requires an independent actor, current source hash and exact
+old submission. It creates a new submission requiring verification even for
+a simple task. Review every affected level. Legacy results without proven
+input bindings require review. Never automatically fetch the latest digest
+to retry an earlier decision.
+
+The current goal owner controls goal tasks. The creator controls standalone
+tasks. This applies to scoped controls, revocation, linking, dependencies and
+task reconciliation. For migrated standalone tasks the saved owner is the
+steward, falling back to the restoring actor or operator. Check show first.
+Submitted, uncertain and verified work holds its resources through acceptance.
+Cancellation produces a hold in the original room. Check actual effects,
+then reconcile the exact hold as cancelled. Restart cannot clear it.
+Release of a resource does not reverse effects.
+
 ## Link and review task evidence
 
 Use the exact name and full SHA-256 from `catalog` or `recall`. Replace
@@ -213,13 +248,13 @@ python aw.py --actor operator ingest timetable revised.txt --replaces OLD_SHA
 python aw.py --actor operator brief
 python aw.py --actor operator show 1
 python aw.py --actor operator recall ferry --name timetable
-python aw.py --actor operator review 1 --outcome approve --document timetable NEW_SHA --proof "Rechecked line 2. Sunday replaces Friday. Recalculated connections."
+python aw.py --actor operator review 1 --submission DIGEST --outcome approve --document timetable NEW_SHA --proof "Rechecked line 2. Sunday replaces Friday. Recalculated connections."
 ```
 
 A revision lists stale links under `task_review` in `resume` and `brief`.
 Follow `blocked_by` IDs to the original tasks. Descendants cannot be claimed
-or finished while any link is stale. An existing owner keeps the slot and
-can release it. Recheck the task and dependent conclusions before reviewing
+or finished while any link is stale. Affected downstream claims expire.
+Reconcile any interrupted consequential work before reassignment. Recheck the task and dependent conclusions before reviewing
 each changed source. Leave work blocked if the evidence is insufficient.
 Source review requires a stale link, the current digest and nonempty proof.
 Choose `--outcome request-revision` or `--outcome reject` if the result
@@ -278,8 +313,8 @@ or automatically saved as a finding. The child process runs with your local perm
 
 ## Recover or upgrade
 
-Each successful room record mutation creates a full plaintext SQLite snapshot and JSON
-receipt in `checkpoints/`. Monitor disk space. There is no automatic cleanup.
+Room writes checkpoint a full plaintext SQLite snapshot and JSON
+receipt in `checkpoints/`. Matching verified copies are reused. A retry can repair a missing or damaged snapshot. Monitor disk space. There is no automatic cleanup.
 A snapshot failure after commit leaves the change in the live database.
 Inspect state before retrying. To take a fresh snapshot on demand, run
 `python aw.py --actor operator checkpoint` and retain its file name and
@@ -295,14 +330,14 @@ python aw.py restore ../old-room/checkpoints/ID.sqlite3 ../recovered --sha256 TR
 
 For 0.1 rooms, stop all writers first and take a trusted standalone SQLite
 backup of work.sqlite3. Compute its SHA-256 independently. Never point restore
-at an active database. Restore accepts schemas 1 through 8, creates new guides and
+at an active database. Restore accepts schemas 1 through 9, creates new guides and
 copies the database into a paused room. It leaves the source alone. Custom
 guides and older snapshot files remain in the old room. Keep the original
 until you confirm the new copy. Check status, agents, open tasks, jobs and
 a known search result. Reconcile reservations with any work performed after
 the snapshot before starting. Avoid operating both copies concurrently.
 
-Schema 8 requires a new destination. Do not copy new modules over an old
+Schema 9 requires a new destination. Do not copy new modules over an old
 room. A restore from schemas 1 through 3 links full matching digests in old
 task evidence to every matching name and its earliest matching version.
 Check `task_review` for conservative matches and inspect tasks without

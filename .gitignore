@@ -9,6 +9,8 @@
 !/objectives.py
 !/contextual.py
 !/providers.py
+!/validity.py
+!/test_validity.py
 !/provider_io.py
 !/test_providers.py
 !/benchmark.py

@@ -20,6 +20,8 @@ class Boundaries(unittest.TestCase):
         aw.init(self.room)
 
     def call(self, *args, actor="op", root=None):
+        if args[0] in ("review", "verify"):
+            args = (*args, "--submission", self.call("show", args[1], root=root)["submission"])
         return aw.run(root or self.room, ["--actor", actor, *map(str, args)])
 
     def source(self, text, prior=None, name="lift"):
@@ -27,6 +29,10 @@ class Boundaries(unittest.TestCase):
         path.write_text(text, encoding="utf8")
         opts = ["--replaces", prior] if prior else []
         return self.call("ingest", name, path, *opts)["sha"]
+
+    def accept(self, task):
+        self.call("verify", task, "--outcome", "verified", "--proof", "checked", actor="peer")
+        self.call("review", task, "--outcome", "approve", "--proof", "approved", actor="peer")
 
     def test_exact_result_outside_window(self):
         self.call("register", "Validator", "audit", actor="val")
@@ -87,18 +93,20 @@ class Boundaries(unittest.TestCase):
         self.assertEqual(brief["task_review"], [
             {"task": 1, "name": "lift", "sha": old, "current_sha": new}])
         self.assertEqual([t["status"] for t in brief["tasks"]], ["blocked", "blocked", "ready"])
-        self.assertEqual(brief["tasks"][0]["owner"], "op")
+        self.assertIsNone(brief["tasks"][0]["owner"])
         with self.assertRaises(ValueError):
             self.call("claim", 3)
         with self.assertRaises(ValueError):
             self.call("finish", 2, "--evidence", "old load")
         self.call("claim", 4)
         self.call("finish", 4, "--evidence", "independent")
-        self.assertEqual(self.call("release", 2)["status"], "blocked")
+        with self.assertRaises(ValueError):
+            self.call("release", 2)
         for name, sha in [("lift", old), ("wrong", new)]:
             with self.assertRaises(ValueError):
                 self.call("review", 1, "--outcome", "approve", "--document", name, sha, "--proof", "wrong")
-        self.call("review", 1, "--outcome", "approve", "--document", "lift", new, "--proof", "Recalculated at 200 kg")
+        self.call("review", 1, "--outcome", "approve", "--document", "lift", new, "--proof", "Recalculated at 200 kg", actor="peer")
+        self.accept(1)
         shown = self.call("show", 1)
         self.assertEqual(shown["evidence"], proof)
         self.assertEqual([s["sha"] for s in shown["sources"]], [old, new])
@@ -123,10 +131,17 @@ class Boundaries(unittest.TestCase):
         new = self.source("Changed", old)
         latest = self.source("Updated", other, "dock")
         self.assertEqual(self.call("resume")["tasks"][0]["blocked_by"], [1])
-        self.call("review", 1, "--outcome", "approve", "--document", "lift", new, "--proof", "checked lift")
+        self.call("review", 1, "--outcome", "approve", "--document", "lift", new, "--proof", "checked lift", actor="peer")
         with self.assertRaises(ValueError):
             self.call("claim", 3)
-        self.call("review", 1, "--outcome", "approve", "--document", "dock", latest, "--proof", "checked dock")
+        self.call("review", 1, "--outcome", "approve", "--document", "dock", latest, "--proof", "checked dock", actor="peer")
+        self.accept(1)
+        old_result = self.call("show", 2)
+        with self.assertRaises(ValueError):
+            self.call("claim", 3)
+        self.call("revalidate", 2, "--submission", old_result["submission"], "--basis",
+                  old_result["basis"], "--proof", "Derived result unchanged", actor="peer")
+        self.accept(2)
         self.call("claim", 3)
         self.source("First", new)
         with self.assertRaises(ValueError):
@@ -185,11 +200,12 @@ class Boundaries(unittest.TestCase):
         self.assertEqual(self.call("status", root=target)["paused"], 1)
         self.assertEqual(self.call("job", "prior", root=target)["scope"], "current_notes")
         self.assertEqual(self.call("resume", root=target)["tasks"][0]["status"], "blocked")
-        self.call("review", 1, "--outcome", "approve", "--document", "file", sha, "--proof", "verified", root=target)
+        self.call("review", 1, "--outcome", "approve", "--document", "file", sha, "--proof", "verified", root=target, actor="peer")
         vault = self.base / "vault"
         saved = self.call("backup", vault, root=target)
         again = self.base / "again"
         self.call("recover", vault, saved["sha256"], again)
-        self.assertEqual(self.call("show", 1, root=again), self.call("show", 1, root=target))
+        self.assertEqual(self.call("show", 1, root=again)["submissions"],
+                         self.call("show", 1, root=target)["submissions"])
         self.assertEqual(self.call("resume", root=again)["tasks"][0]["status"], "blocked")
         self.assertTrue(self.call("show", 2, root=again)["held"])

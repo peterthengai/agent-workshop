@@ -1,5 +1,6 @@
 """Persistent objectives, scoped controls and transactional scheduling."""
 import uuid
+import validity
 
 from evidence import require
 
@@ -138,6 +139,7 @@ def add_task(db, a):
                         VALUES(?,?,?,?,?)""",
                      (a.title, deps[0] if deps else None, int(a.consequential), goal, revision))
     task = cur.lastrowid
+    db.execute("UPDATE tasks SET steward=? WHERE id=?", (a.actor, task))
     if goal:
         db.execute("""INSERT INTO scope_log(kind,item,actor,action,proof)
                       VALUES('task',?,?,'associate',?)""", (str(task), a.actor, f"{goal}/{revision}"))
@@ -221,6 +223,7 @@ def execute(db, a):
             require(current(db, a.item)["owner"] == a.actor, "Only the goal owner changes scope")
             sql = "UPDATE goals SET mode=? WHERE name=? AND mode!='cancelled'"
         else:
+            validity.control(db, a.item, a.actor)
             sql = "UPDATE tasks SET mode=? WHERE id=? AND mode!='cancelled'"
         require(db.execute(sql, (mode, a.item)).rowcount, "Unknown or cancelled scope")
         db.execute("INSERT INTO scope_log(kind,item,actor,action,proof) VALUES(?,?,?,?,?)",
@@ -228,6 +231,7 @@ def execute(db, a):
         invalidate(db, a.actor, a.action)
         return {"mode": mode}
     if op == "depend":
+        validity.control(db, a.task, a.actor)
         require(db.execute("""SELECT 1 FROM tasks WHERE id=? AND stage='open' AND NOT held
                               AND claim IS NULL""", (a.task,)).fetchone(), "Expected unclaimed task")
         require(a.task != a.prerequisite, "Self dependency")
@@ -253,6 +257,7 @@ def execute(db, a):
                              (a.goal, a.revision, a.kind, a.body, a.source, a.actor))
             return {"requirement": cur.lastrowid}
         if op == "associate":
+            validity.control(db, a.task, a.actor)
             require(not g["blocked"], "Inactive objective")
             cur = db.execute("""UPDATE tasks SET goal=?,revision=?,
                  consequential=CASE WHEN evidence IS NOT NULL THEN 1 ELSE consequential END,
@@ -263,6 +268,8 @@ def execute(db, a):
             require(cur.rowcount, "Need an unclaimed task and a new compatible revision")
             db.execute("""INSERT INTO scope_log(kind,item,actor,action,proof)
                           VALUES('task',?,?,'associate',?)""", (str(a.task), a.actor, f"{a.goal}/{a.revision}"))
+            if db.execute("SELECT evidence FROM tasks WHERE id=?", (a.task,)).fetchone()[0]:
+                validity.seal(db, a.task, "objective revision", a.actor)
             return {"task": a.task, "revision": a.revision}
         revision = a.revision + 1
         rev = current(db, g["parent"])["revision"] if g["parent"] else None

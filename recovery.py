@@ -6,6 +6,7 @@ from pathlib import Path
 import evidence
 from evidence import require
 import lifecycle
+import validity
 
 SCHEMA = """
 ALTER TABLE deliveries ADD COLUMN disposition TEXT;
@@ -94,6 +95,9 @@ def verify(db):
 def resolve_task(db, task, outcome, proof, actor):
     row = db.execute("SELECT * FROM tasks WHERE id=? AND held", (task,)).fetchone()
     require(row, "Task not held")
+    validity.control(db, task, actor)
+    if db.execute("SELECT 1 FROM cancelled WHERE id=?", (task,)).fetchone():
+        require(outcome == "cancelled", "Confirm cancellation before releasing resources")
     if outcome == "completed":
         require(row["stage"] not in ("revision", "rejected"), "Rework is still required")
         # A later report is a submission, never independent verification.
@@ -108,6 +112,8 @@ def resolve_task(db, task, outcome, proof, actor):
     else:
         stage = "cancelled"
     db.execute("UPDATE tasks SET held=0,stage=?,consequential=1 WHERE id=?", (stage, task))
+    if outcome == "completed":
+        validity.seal(db, task, "reconciliation", actor, proof)
     lifecycle.event(db, task, actor, "reconcile-" + outcome, proof)
 
 

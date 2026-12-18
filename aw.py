@@ -18,8 +18,9 @@ import recovery
 import objectives
 import contextual
 import providers
+import validity
 
-VERSION = "0.8.0"
+VERSION = "0.9.0"
 SOURCE = Path(__file__).resolve()
 DB = "work.sqlite3"
 SCHEMA = """
@@ -78,7 +79,7 @@ Use stable --key values on creation. Keep the claim ID returned for this
 attempt and supply it on finish or release. Never borrow a later claim ID.
 Use --consequential on add for actions needing verification and acceptance.
 Record uncertain execution with finish --uncertain and stop. Separate
-verification and explicit review --outcome approve are required for acceptance.
+verification and explicit approval must name the inspected --submission digest.
 Never retry an uncertain effect. Refer holds to the operator for reconciliation.
 When finishing work based on an import, add --document NAME SHA256 for each
 current source. Stop on blocked tasks even if claimed. Inspect show TASK for
@@ -112,7 +113,7 @@ def init(root):
     root.mkdir(mode=0o700, parents=False, exist_ok=False)
     (root / ".gitignore").write_text("*\n", encoding="utf-8")
     shutil.copyfile(SOURCE, root / "aw.py")
-    for module in ("engine.py", "evidence.py", "dispatch.py", "vault.py", "lifecycle.py", "recovery.py", "objectives.py", "contextual.py", "providers.py"):
+    for module in ("engine.py", "evidence.py", "dispatch.py", "vault.py", "lifecycle.py", "recovery.py", "objectives.py", "contextual.py", "providers.py", "validity.py"):
         shutil.copyfile(SOURCE.with_name(module), root / module)
     (root / ".github").mkdir()
     for name in ("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", "PROMPT.md"):
@@ -120,7 +121,7 @@ def init(root):
     with closing(sqlite3.connect(root / DB)) as con:
         con.executescript(SCHEMA + engine.SCHEMA + evidence.SCHEMA + dispatch.SCHEMA + evidence.LINKS
                           + lifecycle.SCHEMA + recovery.SCHEMA + objectives.SCHEMA + contextual.SCHEMA
-                          + providers.SCHEMA)
+                          + providers.SCHEMA + validity.SCHEMA)
     return {"initialized": True, "version": VERSION}
 
 
@@ -186,6 +187,8 @@ def execute(db, a):
         return resume(db, actor)
     if op == "add":
         return objectives.add_task(db, a)
+    if op == "revalidate":
+        return validity.revalidate(db, a)
     if op in providers.READS | providers.WRITES:
         return providers.execute(db, a)
     if op in contextual.READS | contextual.WRITES:
@@ -201,7 +204,7 @@ def execute(db, a):
     if op == "show":
         result = rows(db, "SELECT * FROM tasks WHERE id=?", a.task)
         require(result, "Task not found")
-        return {**result[0], **task_states(db, a.task)[0],
+        return {**result[0], **task_states(db, a.task)[0], **validity.history(db, a.task),
                 "controls": rows(db, "SELECT * FROM scope_log WHERE kind='task' AND item=?", str(a.task)),
                 "history": rows(db, "SELECT * FROM events WHERE task=? ORDER BY id", a.task),
                 "sources": rows(db, "SELECT * FROM source_history WHERE task=? ORDER BY id", a.task)}
@@ -293,6 +296,7 @@ def parser():
     contextual.commands(cmd, label, content)
     lifecycle.commands(cmd, label, content)
     recovery.commands(cmd, label)
+    validity.commands(cmd, content)
     return p
 
 
@@ -314,8 +318,8 @@ def run(root, argv):
     with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=8)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
-        require(db.execute("PRAGMA user_version").fetchone()[0] == 8,
-                "Expected schema 8. Restore a verified snapshot into a new directory to upgrade")
+        require(db.execute("PRAGMA user_version").fetchone()[0] == 9,
+                "Expected schema 9. Restore a verified snapshot into a new directory to upgrade")
         if a.command == "backup":
             return vault.backup(root, db, a.vault, engine)
         if a.command == "checkpoint":
@@ -332,6 +336,9 @@ def run(root, argv):
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 result = lifecycle.create(db, a, execute) if key else execute(db, a)
+                if a.command in {"ingest", "note", "verify", "review", "revalidate", "scope",
+                                  "revise", "associate", "reconcile", "finish", "claim"}:
+                    validity.invalidate(db, a.actor)
                 providers.expire(db, "stop" if a.command == "stop" else None)
             if result is None:
                 break

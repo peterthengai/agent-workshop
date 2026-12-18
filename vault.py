@@ -101,7 +101,7 @@ def recover(a, engine, init, filename):
         src.write_bytes(buffers[filename])
         dest = path / "trial" if a.command == "verify-backup" else a.destination.resolve()
         require(not dest.is_relative_to(directory), "Do not restore inside a vault")
-        result = engine.restore(SimpleNamespace(snapshot=src, destination=dest,
+        result = engine.restore(SimpleNamespace(snapshot=src, destination=dest, actor=a.actor,
                                                 sha256=entries[filename]["sha"]), init, filename)
         for name in GUIDES:
             target = dest / name
