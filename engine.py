@@ -7,6 +7,8 @@ import uuid
 
 import evidence
 import dispatch
+import recovery
+import lifecycle
 from contextlib import closing
 from pathlib import Path
 
@@ -173,6 +175,7 @@ def control(db, a, search):
     if op in ("stop", "start"):
         db.execute("UPDATE policy SET epoch=epoch+1, paused=?", (int(op == "stop"),))
         if op == "stop":
+            recovery.suspend(db, who)
             db.execute("UPDATE timers SET enabled=0")
             db.execute("""UPDATE jobs SET status='cancelled',ended=CURRENT_TIMESTAMP
                           WHERE status='queued'""")
@@ -201,7 +204,7 @@ def control(db, a, search):
         check(select(db, "SELECT 1 FROM agents WHERE name=? AND capability=?",
                      a.agent, a.operation), "Agent lacks this capability")
         if a.after:
-            check(select(db, "SELECT 1 FROM jobs WHERE id=? AND status!='cancelled'", a.after),
+            check(select(db, "SELECT 1 FROM jobs WHERE id=? AND status IN ('queued','done')", a.after),
                   "Unknown or cancelled prerequisite")
         db.execute("""INSERT INTO jobs(id,agent,requester,operation,query,prerequisite)
                       VALUES(?,?,?,?,?,?)""", (a.job, a.agent, who, a.operation, a.query, a.after))
@@ -272,6 +275,8 @@ def verify(db):
         evidence.verify(db)
     if version >= 4:
         evidence.verify_links(db)
+    if version >= 5:
+        recovery.verify(db)
 
 
 def digest(path):
@@ -311,7 +316,7 @@ def restore(a, init, filename):
     check(digest(src) == a.sha256, "Snapshot checksum mismatch")
     with closing(sqlite3.connect(src.as_uri() + "?immutable=1", uri=True)) as original:
         version = original.execute("PRAGMA user_version").fetchone()[0]
-        check(version in (1, 2, 3, 4), "Unsupported snapshot")
+        check(version in (1, 2, 3, 4, 5), "Unsupported snapshot")
         with closing(sqlite3.connect(":memory:")) as tmp:
             original.backup(tmp)
             verify(tmp)
@@ -323,6 +328,9 @@ def restore(a, init, filename):
             if version < 4:
                 tmp.executescript(evidence.LINKS)
                 evidence.backfill(tmp)
+            if version < 5:
+                tmp.executescript(lifecycle.SCHEMA + recovery.SCHEMA)
+            recovery.suspend(tmp, "restore", restore=True)
             tmp.execute("UPDATE timers SET enabled=0")
             # A recovered queue must never start running on its own.
             tmp.execute("UPDATE policy SET paused=1, epoch=epoch+1")

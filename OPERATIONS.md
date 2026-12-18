@@ -16,13 +16,85 @@ python aw.py --actor operator resume
 Check for `paused: 1`. Stop blocks new claims, reservations, queue entries and
 worker batches. It cancels queued jobs. A transaction already in progress can
 finish first. The optional local reviewer checks for interruption approximately
-every 0.3 seconds while waiting for its child process. Existing task claims
-remain visible. Evidence, receipts, release and close remain available.
+every 0.3 seconds while waiting for its child process. Stop revokes active
+claims. Consequential attempts and pending delegations go on hold. Inspect
+`brief`, `show ID` and `holds` before assigning any replacement work.
 
 **Cancel independent client runs, subagents and schedules in their own
 systems.** This tool has no authority over them. Confirm they actually stopped
 before closing orphaned tickets. To reopen admissions, run
 `python aw.py --actor operator start`. Cancelled jobs stay cancelled. Timers stay disabled.
+
+## Retry a creation
+
+Choose a stable, unique key before the first attempt. Reuse it with exactly
+the same actor, command and inputs after a lost response.
+
+```sh
+python aw.py --actor operator add "Prepare the manifest" --consequential --key manifest-1
+python aw.py --actor operator note "Scale checked" --source "Log 4" --key scale-check
+```
+
+`add`, `note`, `ingest`, `pin`, `register`, `every`, `trial`, `reserve` and
+`queue` support `--key`. The command stores a fingerprint of the parsed
+inputs and its output with the change in one transaction. An identical
+retry returns the original response even if the item has since changed.
+Inspect current state before acting. Reusing a key for other inputs fails.
+An import retry needs the same path and bytes. Without a key, the original
+creation semantics apply. Sends and delegations retain their existing
+sender/request identity and return the current retry indicator.
+
+A failed post-commit checkpoint exits 2 with JSON fields `committed: true`,
+`snapshot: false`, `key` and `result`. Fix storage and run `checkpoint` or
+repeat a keyed creation to obtain a new snapshot. Inspect unkeyed writes
+and each completed job in a batch before retrying. A missing response alone
+does not prove rollback. Keys cover only records in this database's retained
+history. They cannot deduplicate external effects or later writes missing
+from a restored copy.
+
+## Execute, verify and decide
+
+For the consequential task above, substitute its task number and the exact
+`claim` value returned to the worker. Check `show` for the stage and history.
+
+```sh
+python aw.py --actor worker claim 1
+python aw.py --actor worker finish 1 --claim CLAIM_ID --evidence "Manifest saved as revision 8"
+python aw.py --actor checker verify 1 --outcome verified --proof "Opened revision 8 and matched all rows"
+python aw.py --actor operator review 1 --outcome approve --proof "Approved the independently checked revision"
+python aw.py --actor operator show 1
+```
+
+| Stage | Meaning and next action |
+| --- | --- |
+| open | Ready or claimed, subject to prerequisites and holds. |
+| submitted | The worker reported execution. Check independent evidence. |
+| uncertain | Use `finish --uncertain` for an unknown result. Investigate before acting. |
+| verified | Evidence checked. A separate acceptance decision is still required. |
+| rejected or revision | Recheck scope and use `claim ID --rework` only for authorized rework. |
+| reworking | Finish the new attempt with its claim ID and all current linked sources. |
+| accepted | Approved consequential result. Recheck any later source changes. |
+| done | Ordinary completion without a verification requirement. |
+| cancelled | Closed through reconciliation. Dependents stay blocked. |
+
+Verification outcomes are `verified`, `uncertain` and `failed`. Failure
+records rejection. Resolve uncertain execution through verification before
+requesting rework. Review requires `approve`, `reject` or `request-revision`.
+The tool never interprets proof text. Verification and final acceptance
+must use an actor label other than the submitter. The same checker can
+perform both steps. Labels cannot prove who performed either step.
+
+Rejection and revision block all descendants, even across completed tasks
+and existing claims. Rework requires verification and approval even for a
+formerly simple task. Inspect downstream results before clearing the block.
+If a claimed result is obsolete, revoke it before accepting a replacement.
+
+Always pass the original claim ID to `finish` and `release`. For compatibility,
+a first simple claim by a given actor can omit it. Consequential claims
+and repeat claims by the same actor require it. An operator can run
+`revoke ID --claim CLAIM_ID --proof "reason"` to invalidate an active attempt.
+Releasing or revoking consequential work puts it on hold. Never use an ID
+from a later assignment to submit a delayed result.
 
 ## Discover agents and run two dependent operations
 
@@ -89,7 +161,7 @@ python aw.py --actor operator ingest timetable revised.txt --replaces OLD_SHA
 python aw.py --actor operator brief
 python aw.py --actor operator show 1
 python aw.py --actor operator recall ferry --name timetable
-python aw.py --actor operator review 1 --document timetable NEW_SHA --proof "Rechecked line 2. Sunday replaces Friday. Recalculated connections."
+python aw.py --actor operator review 1 --outcome approve --document timetable NEW_SHA --proof "Rechecked line 2. Sunday replaces Friday. Recalculated connections."
 ```
 
 A revision lists stale links under `task_review` in `resume` and `brief`.
@@ -97,7 +169,10 @@ Follow `blocked_by` IDs to the original tasks. Descendants cannot be claimed
 or finished while any link is stale. An existing owner keeps the slot and
 can release it. Recheck the task and dependent conclusions before reviewing
 each changed source. Leave work blocked if the evidence is insufficient.
-Review requires a stale link, the current digest and nonempty proof. It
+Source review requires a stale link, the current digest and nonempty proof.
+Choose `--outcome request-revision` or `--outcome reject` if the result
+cannot stand. Only explicit source approval advances that link. Consequential
+tasks then need fresh verification and a separate final approval. Review
 records the actor's assertion and cannot verify their reasoning or identity.
 `show` preserves the original evidence and lists the full source history.
 Reviewing a task leaves bookmark review separate.
@@ -168,16 +243,50 @@ python aw.py restore ../old-room/checkpoints/ID.sqlite3 ../recovered --sha256 TR
 
 For 0.1 rooms, stop all writers first and take a trusted standalone SQLite
 backup of work.sqlite3. Compute its SHA-256 independently. Never point restore
-at an active database. Restore accepts schemas 1 through 4, creates new guides and
+at an active database. Restore accepts schemas 1 through 5, creates new guides and
 copies the database into a paused room. It leaves the source alone. Custom
 guides and older snapshot files remain in the old room. Keep the original
 until you confirm the new copy. Check status, agents, open tasks, jobs and
 a known search result. Reconcile reservations with any work performed after
 the snapshot before starting. Avoid operating both copies concurrently.
 
-Schema 4 requires a new destination. Do not copy new modules over an old
-room. A restore from an earlier schema links full matching digests in old
+Schema 5 requires a new destination. Do not copy new modules over an old
+room. A restore from schemas 1 through 3 links full matching digests in old
 task evidence to every matching name and its earliest matching version.
 Check `task_review` for conservative matches and inspect tasks without
 digests separately. To retain custom guides use [vault recovery](CONTINUITY.md#back-up-and-restore)
 and review the recovered instructions before resuming. Keep prior snapshots.
+
+## Reconcile interrupted work
+
+Restore disables timers and holds queued jobs, unfinished tasks and pending
+delegations. A schema 4 source review had no explicit decision. The upgrade
+retains its proof and holds the task for verification. Historical simple
+completions remain simple. `start` never clears a hold. Review reservations
+separately. Never assume that an old snapshot contains the latest outcome.
+
+1. Inspect `brief`, `holds`, `job ID`, `show ID` or `deliveries`. Check the
+   original room or an independent execution log for later activity.
+2. If independent history is missing or inconclusive, leave the item held.
+   Otherwise prepare one UTF-8 JSON record per hold using its exact ID,
+   kind and item string. Delivery items use `sender/request`.
+3. Run `python aw.py --actor operator reconcile HOLD_ID record.json`.
+   A later restore issues fresh hold IDs. Keep the original evidence.
+
+```json
+{"hold":"HOLD_ID","kind":"job","item":"check1","outcome":"cancelled","proof":"Original audit log entry 42 records cancellation"}
+```
+
+Use `cancelled` to close an item or `completed` to record evidence of a
+prior execution. A reported job gets no invented result and cannot satisfy
+a job prerequisite. A reported task needs verification and acceptance.
+Interrupted delivery IDs remain retired in every case.
+
+Only confirmed `not-run` evidence plus the separate `--authorize-retry`
+flag can return a held job to the queue or permit a fresh task claim.
+Resolve prerequisites first. A previously submitted uncertain action cannot
+use this shortcut. A fresh task attempt requires consequential review.
+For a retired delivery, `not-run` takes no retry flag. Any new delegation
+needs separate approval and a fresh ID. The CLI checks the record structure
+and exact hold binding. The operator must verify the source and its currency.
+No local recovery procedure guarantees exactly-once external execution.

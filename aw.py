@@ -13,8 +13,10 @@ import engine
 import dispatch
 import evidence
 import vault
+import lifecycle
+import recovery
 
-VERSION = "0.4.0"
+VERSION = "0.5.0"
 SOURCE = Path(__file__).resolve()
 DB = "work.sqlite3"
 SCHEMA = """
@@ -56,13 +58,19 @@ Run commands from this directory. Replace ACTOR with that name.
     python aw.py --actor ACTOR find "search terms"
     python aw.py --actor ACTOR claim 1
     python aw.py --actor ACTOR note "finding" --source "evidence locator"
-    python aw.py --actor ACTOR finish 1 --evidence "verification result"
+    python aw.py --actor ACTOR finish 1 --claim CLAIM_ID --evidence "observed result"
     python aw.py --actor ACTOR send RECIPIENT REQUEST_ID "handoff"
     python aw.py --actor ACTOR ack SENDER REQUEST_ID
 
 Review brief and status before starting. Verify the source and its current
 version before relying on a bookmark. Use find for manual notes and recall
 for imported evidence. A listed skill or connector grants no permissions.
+Use stable --key values on creation. Keep the claim ID returned for this
+attempt and supply it on finish or release. Never borrow a later claim ID.
+Use --consequential on add for actions needing verification and acceptance.
+Record uncertain execution with finish --uncertain and stop. Separate
+verification and explicit review --outcome approve are required for acceptance.
+Never retry an uncertain effect. Refer holds to the operator for reconciliation.
 When finishing work based on an import, add --document NAME SHA256 for each
 current source. Stop on blocked tasks even if claimed. Inspect show TASK for
 each ID in blocked_by and have an authorized reviewer recheck the evidence.
@@ -95,13 +103,14 @@ def init(root):
     root.mkdir(mode=0o700, parents=False, exist_ok=False)
     (root / ".gitignore").write_text("*\n", encoding="utf-8")
     shutil.copyfile(SOURCE, root / "aw.py")
-    for module in ("engine.py", "evidence.py", "dispatch.py", "vault.py"):
+    for module in ("engine.py", "evidence.py", "dispatch.py", "vault.py", "lifecycle.py", "recovery.py"):
         shutil.copyfile(SOURCE.with_name(module), root / module)
     (root / ".github").mkdir()
     for name in ("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", "PROMPT.md"):
         (root / name).write_text(GUIDE, encoding="utf-8")
     with closing(sqlite3.connect(root / DB)) as con:
-        con.executescript(SCHEMA + engine.SCHEMA + evidence.SCHEMA + dispatch.SCHEMA + evidence.LINKS)
+        con.executescript(SCHEMA + engine.SCHEMA + evidence.SCHEMA + dispatch.SCHEMA + evidence.LINKS
+                          + lifecycle.SCHEMA + recovery.SCHEMA)
     return {"initialized": True, "version": VERSION}
 
 
@@ -111,13 +120,15 @@ def rows(db, sql, *args):
 
 def task_states(db, task=None):
     tasks = rows(db, """
-        SELECT t.id,t.title,t.dependency,t.owner,group_concat(b.origin) AS blocked_by,
+        SELECT t.id,t.title,t.dependency,t.owner,t.stage,t.held,t.consequential,
+               group_concat(b.origin) AS blocked_by,
           CASE WHEN count(b.origin)>0 OR (d.id IS NOT NULL AND d.evidence IS NULL) THEN 'blocked'
                WHEN t.evidence IS NOT NULL THEN 'done'
                WHEN t.owner IS NOT NULL THEN 'claimed' ELSE 'ready' END AS status
         FROM tasks t LEFT JOIN tasks d ON d.id=t.dependency
         LEFT JOIN task_blocks b ON b.task=t.id
-        WHERE (? IS NULL AND t.evidence IS NULL) OR t.id=?
+          AND NOT (t.stage='reworking' AND t.claim IS NOT NULL AND b.origin=t.id)
+        WHERE (? IS NULL AND t.stage NOT IN ('done','accepted','cancelled')) OR t.id=?
         GROUP BY t.id ORDER BY t.id""", task, task)
     for row in tasks:
         origins = row["blocked_by"]
@@ -127,11 +138,13 @@ def task_states(db, task=None):
 
 def resume(db, actor):
     tasks = task_states(db)
-    inbox = rows(db, """SELECT * FROM messages WHERE recipient=?
-                        AND acknowledged IS NULL ORDER BY rowid""", actor)
+    inbox = rows(db, """SELECT m.* FROM messages m LEFT JOIN deliveries d USING(sender,request)
+                        WHERE m.recipient=? AND m.acknowledged IS NULL AND d.disposition IS NULL
+                        ORDER BY m.rowid""", actor)
     stale = rows(db, """SELECT task,name,sha,current_sha FROM source_history
                         WHERE latest AND superseded ORDER BY task,name""")
-    return {"tasks": tasks, "inbox": inbox, "task_review": stale}
+    return {"tasks": tasks, "inbox": inbox, "task_review": stale,
+            "holds": rows(db, "SELECT * FROM holds WHERE resolution IS NULL ORDER BY rowid")}
 
 
 
@@ -153,37 +166,20 @@ def execute(db, a):
     if op == "resume":
         return resume(db, actor)
     if op == "add":
-        cur = db.execute("INSERT INTO tasks(title,dependency) VALUES(?,?)", (a.title, a.after))
+        cur = db.execute("INSERT INTO tasks(title,dependency,consequential) VALUES(?,?,?)",
+                         (a.title, a.after, int(a.consequential)))
         return {"task": cur.lastrowid}
-    if op == "claim":
-        engine.capacity(db)
-        cur = db.execute("""
-            UPDATE tasks SET owner=? WHERE id=? AND owner IS NULL
-            AND id NOT IN (SELECT task FROM task_blocks)
-            AND (dependency IS NULL OR dependency IN
-                (SELECT id FROM tasks WHERE evidence IS NOT NULL))
-            """, (actor, a.task))
-        require(cur.rowcount == 1, "Task missing, blocked or already claimed")
-        return {"claimed": a.task, "owner": actor}
-    if op in ("finish", "release"):
-        if op == "finish":
-            require(not db.execute("SELECT 1 FROM task_blocks WHERE task=?", (a.task,)).fetchone(),
-                    "Task blocked by revised evidence. Review the source task first")
-            sql = "SET evidence=?, completed=CURRENT_TIMESTAMP"
-            args = (a.evidence, a.task, actor)
-        else:
-            sql = "SET owner=NULL"
-            args = (a.task, actor)
-        cur = db.execute("UPDATE tasks " + sql +
-                         " WHERE id=? AND owner=? AND evidence IS NULL", args)
-        require(cur.rowcount == 1, "Only the current owner can update an active task")
-        if op == "finish":
-            evidence.link_completion(db, a)
-        return {"task": a.task, "status": task_states(db, a.task)[0]["status"]}
+    if op in lifecycle.ACTIONS:
+        return lifecycle.execute(db, a, engine.capacity, recovery.interrupt)
+    if op == "reconcile":
+        return recovery.reconcile(db, a)
+    if op == "holds":
+        return rows(db, "SELECT * FROM holds ORDER BY rowid")
     if op == "show":
         result = rows(db, "SELECT * FROM tasks WHERE id=?", a.task)
         require(result, "Task not found")
         return {**result[0], **task_states(db, a.task)[0],
+                "history": rows(db, "SELECT * FROM events WHERE task=? ORDER BY id", a.task),
                 "sources": rows(db, "SELECT * FROM source_history WHERE task=? ORDER BY id", a.task)}
     if op == "note":
         cur = db.execute("INSERT INTO notes(author,source,body,supersedes) VALUES(?,?,?,?)",
@@ -238,7 +234,7 @@ def parser():
     cmd = p.add_subparsers(dest="command", required=True)
     cmd.add_parser("init", help="Create a new private folder").add_argument("path", type=Path)
     cmd.add_parser("assess", help="Run the isolated synthetic checks")
-    cmd.add_parser("resume", help="List open tasks and your unread handoffs")
+    cmd.add_parser("resume", help="List open tasks, holds and your unread handoffs")
     add = cmd.add_parser("add", help="Create a task")
     add.add_argument("title", type=content)
     add.add_argument("--after", type=int, help="An existing prerequisite task ID")
@@ -268,6 +264,8 @@ def parser():
     evidence.commands(cmd, label, content)
     dispatch.commands(cmd, label, content)
     vault.commands(cmd)
+    lifecycle.commands(cmd, label, content)
+    recovery.commands(cmd, label)
     return p
 
 
@@ -289,28 +287,30 @@ def run(root, argv):
     with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=8)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
-        require(db.execute("PRAGMA user_version").fetchone()[0] == 4,
-                "Expected schema 4. Restore a verified snapshot into a new directory to upgrade")
+        require(db.execute("PRAGMA user_version").fetchone()[0] == 5,
+                "Expected schema 5. Restore a verified snapshot into a new directory to upgrade")
         if a.command == "backup":
             return vault.backup(root, db, a.vault, engine)
         if a.command == "checkpoint":
             return engine.checkpoint(db, root)
-        reads = {"show", "resume", "find", "sent", "agents", "jobs", "job", "status", "compare"}
+        reads = {"holds", "show", "resume", "find", "sent", "agents", "jobs", "job", "status", "compare"}
         if a.command in reads | evidence.READS | dispatch.READS:
             db.execute("BEGIN")
             return execute(db, a)
         results = []
+        key = getattr(a, "key", None)
+        if a.command == "work" and a.epoch is None:
+            a.epoch = engine.state(db)["epoch"]
         for _ in range(a.limit if a.command == "work" else 1):
             with db:
                 db.execute("BEGIN IMMEDIATE")
-                result = execute(db, a)
+                result = lifecycle.create(db, a, execute) if key else execute(db, a)
             if result is None:
                 break
             try:
                 engine.checkpoint(db, root)
             except (OSError, sqlite3.Error, ValueError) as exc:
-                raise ValueError("Write committed but snapshot failed. Inspect state before retrying: "
-                                 + str(exc)) from exc
+                raise lifecycle.CommittedError(result, key, exc) from exc
             results.append(result)
         if a.command == "tick" and not results:
             return {"queued": 0}
@@ -366,6 +366,10 @@ def assess():
 if __name__ == "__main__":
     try:
         print(json.dumps(run(SOURCE.parent, sys.argv[1:]), ensure_ascii=True, indent=2))
+    except lifecycle.CommittedError as exc:
+        print(json.dumps({"error": str(exc), "committed": True, "snapshot": False,
+                          "key": exc.key, "result": exc.result}), file=sys.stderr)
+        sys.exit(2)
     except (OSError, sqlite3.Error, ValueError) as exc:
         print(json.dumps({"error": str(exc)}), file=sys.stderr)
         sys.exit(1)

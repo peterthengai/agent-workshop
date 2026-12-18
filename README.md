@@ -4,7 +4,7 @@ Let one assistant leave evidence and a task for another without copying a chat.
 A small Python CLI stores the handoff in a private folder on one computer.
 It works offline and makes no network calls.
 
-**0.4.0 · experimental.** Python 3.10+ with SQLite FTS5. No package installation,
+**0.5.0 · experimental.** Python 3.10+ with SQLite FTS5. No package installation,
 API keys, or background processes. Tested on Windows with Python 3.14.
 Use [operations](OPERATIONS.md) for agent discovery, bounded work, local model
 review, spending controls, emergency stop and recovery. The controls only apply
@@ -26,8 +26,9 @@ or send results to anyone.
 chat excerpts, tracing decisions to source lines, receiving requests, checking
 host receipts, testing retrieval and restoring from incremental backups.
 Existing installations must [restore into a new folder](OPERATIONS.md#recover-or-upgrade)
-to upgrade to schema 4. See [operations](OPERATIONS.md) for evidence review,
-scoped worker searches and reading a saved result with `job ID`.
+to upgrade to schema 5. Restored work can require reconciliation even after
+restart. See [operations](OPERATIONS.md) for creation keys, claim IDs,
+verification, explicit review outcomes and the recovery procedure.
 
 ## Try it in two minutes
 
@@ -64,7 +65,10 @@ python aw.py --actor scout find "museum" --history
 The sender can see when the reviewer acknowledged the request and separately
 inspect the completed task. The current answer is 11. History retains both times.
 `resume` shows outstanding work across the room and unread messages for the named
-actor. Use `release ID` to return your own unfinished task to the queue.
+actor. These examples use first claims on simple tasks. For automation,
+keep each returned claim ID and pass `--claim CLAIM_ID` to finish or release.
+Use `add --consequential` for work needing independent verification and
+explicit acceptance. A simple completion records only a local assertion.
 
 ## Connect an assistant
 

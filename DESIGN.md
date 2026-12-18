@@ -4,10 +4,10 @@
 
 One folder represents one installation. A new installation starts with no
 tasks, notes or messages. The initializer refuses existing paths and paths
-inside Git worktrees. It copies five Python files and generates instruction files
+inside Git worktrees. It copies seven Python files and generates instruction files
 from a common template. Updating the source checkout leaves existing copies
 unchanged. Use the new checkout's restore command
-to migrate a closed schema 1, 2 or 3 snapshot to a separate schema 4 room. Review
+to migrate a closed schema 1 through 4 snapshot to a separate schema 5 room. Review
 custom guidance separately. There is no automatic updater.
 
 The CLI locates work.sqlite3 beside its own script. Operational commands refuse
@@ -18,19 +18,28 @@ for a local writer. Avoid network filesystems and synchronized folders.
 ## Contracts
 
 **Tasks.** A task can depend on one earlier task. This ordering prevents
-cycles. A single conditional update awards a claim only while the prerequisite
-is complete and the task has no owner. Release requires the owner's label.
-Completion requires a nonempty evidence description. A crashed actor can resume
-under the same label. No timeout silently transfers ownership.
+cycles. A writer transaction checks all prerequisites and grants one fresh
+claim ID. Finish, release, revocation and stop serialize on the same lock.
+The first commit wins a race. An interruption cannot undo a committed result.
+Each batch checks its starting epoch between local jobs. A stale process
+must retain its original claim ID. IDs distinguish attempts, not identities.
+Cooperating clients must never substitute the ID of a later attempt.
+
+**Decisions.** Simple tasks can finish directly. Consequential submissions
+remain blocked until verification and approval. An event log preserves
+attempts, results, uncertainty, reviewer labels, evidence and decisions.
+Rejection or requested revision requires a fresh claim and elevates simple
+work to consequential review. A receipt, response or reported success
+cannot provide acceptance. Results are local assertions by trusted actors.
 
 **Source corrections.** Completion and document links commit together.
 Each link points to a document row, so importing earlier bytes again still
 creates a new version after an intervening correction. The latest link for
 each task and source name controls readiness. A recursive view propagates
 stale links through completed and open descendants. Claim and finish check
-that view inside the write transaction. Release remains available. Review
-appends a link with the reviewer and proof. It preserves completion text,
-time, earlier links and bookmarks. The reviewer must check downstream
+that view inside the write transaction. Release remains available. Source
+approval appends a link with the reviewer and proof. It preserves completion
+history, earlier links and bookmarks. The reviewer must check downstream
 conclusions before clearing the originating link. See [operations](OPERATIONS.md).
 
 **Notes.** A correction references an earlier note and preserves its text.

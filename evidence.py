@@ -49,14 +49,10 @@ CREATE VIEW task_blocks AS
 PRAGMA user_version=4;
 """
 READS = {"recall", "catalog", "drift", "benchmark", "context"}
-ALL = READS | {"ingest", "pin", "reindex", "review"}
+ALL = READS | {"ingest", "pin", "reindex"}
 
 
 def commands(cmd, label, content):
-    p = cmd.add_parser("review", help="Recheck a completed task against a revised document")
-    p.add_argument("task", type=int)
-    p.add_argument("--document", nargs=2, metavar=("NAME", "SHA256"), required=True)
-    p.add_argument("--proof", type=content, required=True)
     p = cmd.add_parser("ingest", help="Import one explicitly selected local source")
     p.add_argument("name", type=label)
     p.add_argument("path", type=Path)
@@ -89,9 +85,13 @@ def require(ok, message):
 
 
 def verify_links(db):
-    require(not db.execute("""
+    allowed = "0"
+    if db.execute("PRAGMA user_version").fetchone()[0] >= 5:
+        allowed = "t.stage IN ('reworking','revision','cancelled')"
+    require(not db.execute(f"""
         SELECT 1 FROM task_sources s JOIN tasks t ON t.id=s.task
-        WHERE t.evidence IS NULL LIMIT 1""").fetchone(), "Source on unfinished task")
+        WHERE t.evidence IS NULL AND NOT ({allowed}) LIMIT 1""").fetchone(),
+            "Source on unfinished task")
     require(db.execute("SELECT count(*) FROM source_history").fetchone()[0] ==
             db.execute("SELECT count(*) FROM task_sources").fetchone()[0],
             "Missing or ambiguous current source")
@@ -127,7 +127,10 @@ def link_completion(db, a):
         require(len(names) == 1, "Ambiguous digest. Specify --document NAME SHA256")
         name = names.pop()
         links[name] = current_version(db, name, sha)
-    db.executemany("INSERT INTO task_sources(task,doc,actor) VALUES(?,?,?)",
+    prior = {r[0] for r in db.execute("SELECT name FROM source_history WHERE task=?", (a.task,))}
+    require(prior <= links.keys(), "Rework must cite all linked sources at current versions")
+    db.executemany("""INSERT INTO task_sources(task,doc,actor) VALUES(?,?,?)
+                      ON CONFLICT(task,doc) DO NOTHING""",
                    ((a.task, doc, a.actor) for doc in links.values()))
 
 
@@ -228,17 +231,8 @@ def context(db):
 
 
 def execute(db, a):
-    if a.command == "review":
-        name, sha = a.document
-        doc = current_version(db, name, sha)
-        require(db.execute("""SELECT 1 FROM source_history
-                              WHERE task=? AND name=? AND latest AND superseded""",
-                           (a.task, name)).fetchone(), "No stale link for this task and document")
-        db.execute("INSERT INTO task_sources(task,doc,actor,proof) VALUES(?,?,?,?)",
-                   (a.task, doc, a.actor, a.proof))
-        return {"reviewed": a.task, "name": name, "sha": sha.lower()}
     if a.command == "ingest":
-        raw = read(a.path)
+        raw = a.raw if hasattr(a, "raw") else read(a.path)
         sha = fingerprint(raw)
         pieces = split(raw, a.kind)
         old = db.execute("SELECT id,sha,kind FROM current_docs WHERE name=?", (a.name,)).fetchone()

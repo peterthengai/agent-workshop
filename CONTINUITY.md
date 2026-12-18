@@ -12,7 +12,7 @@ python aw.py --actor operator doctor
 python aw.py --actor operator catalog --kind skill
 ```
 
-Read the pause flag, active tasks, inbox, pending requests and current
+Read the pause flag, holds, active tasks, inbox, pending requests and current
 bookmarks. Review stale bookmarks against newer evidence. Check finished
 requests in `deliveries`. A full transcript is unnecessary. A missed source
 cannot be detected unless someone registered or checked it.
@@ -81,6 +81,11 @@ python aw.py --actor reader recall "Friday" --name timetable
 python aw.py --actor reader reply operator request1 "Friday 09:30" --proof "timetable line 1"
 python aw.py --actor operator deliveries
 ```
+
+An acknowledgment records receipt. Reply and confirm record reported results.
+For consequential work, track the task separately through verification and
+approval. Stop or recovery retires pending packets from the actionable inbox
+and holds them for reconciliation. Never forward an old packet after interruption.
 
 The receiver can start listening before the request. A listener returns
 after an unread message, one ready job for its registered actor, a stop or
@@ -167,6 +172,8 @@ python aw.py recover ../private-vault TRUSTED_MANIFEST_SHA ../new-room
 
 Verification performs an isolated trial restore. Recovery verifies each
 object and rebuilds a paused room with the database and four saved guides.
+Read the [reconciliation procedure](OPERATIONS.md#reconcile-interrupted-work)
+before starting. Older guides may omit claim IDs and explicit review outcomes.
 Inspect guides before opening the recovered room in any client. The database
 includes original imported documents, history, tasks, handoffs and policy.
 The toolkit code comes from your trusted checkout. Separately preserve that

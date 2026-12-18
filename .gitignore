@@ -6,6 +6,9 @@
 !/EVALUATION.md
 !/DESIGN.md
 !/engine.py
+!/lifecycle.py
+!/recovery.py
+!/test_lifecycle.py
 !/test_engine.py
 !/OPERATIONS.md
 !/exercise.py

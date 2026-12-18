@@ -67,7 +67,7 @@ def execute(db, a, state, resume, verify):
         return {**resume(db, who), "policy": policy,
                 "current": [p for p in pins if not p["stale"]],
                 "review": [p["name"] for p in pins if p["stale"]],
-                "pending": [r for r in deliveries(db, who) if not r["finished"]],
+                "pending": [r for r in deliveries(db, who) if not r["finished"] and not r["disposition"]],
                 "directory": [dict(r) for r in db.execute(
                     "SELECT name,kind FROM current_docs ORDER BY kind,name")],
                 "jobs": [r[0] for r in db.execute("SELECT id FROM jobs WHERE status='queued'")]}
@@ -75,7 +75,7 @@ def execute(db, a, state, resume, verify):
         verify(db)
         stale = [r["name"] for r in evidence.context(db) if r["stale"]]
         dangling = [r[0] for r in db.execute("SELECT ticket FROM reservations WHERE closed IS NULL")]
-        waiting = [r["request"] for r in deliveries(db, who) if not r["finished"]]
+        waiting = [r["request"] for r in deliveries(db, who) if not r["finished"] and not r["disposition"]]
         return {"integrity": "ok", "stale": stale, "active_tickets": dangling,
                 "pending": waiting, "paused": bool(policy["paused"]),
                 "suggestions": (["Review superseded bookmarks before reuse."] if stale else [])
@@ -96,6 +96,9 @@ def execute(db, a, state, resume, verify):
              LEFT JOIN deliveries d USING(sender,request) WHERE m.sender=? AND m.request=?""",
                               (who, a.request)).fetchone()
         if previous:
+            check(not db.execute("""SELECT 1 FROM deliveries WHERE sender=? AND request=?
+                                  AND disposition IS NOT NULL""", (who, a.request)).fetchone(),
+                  "Interrupted delegation. Inspect holds before any new request")
             check(tuple(previous) == (a.recipient, a.body, route), "Conflicting request")
         else:
             db.execute("INSERT INTO messages(sender,request,recipient,body) VALUES(?,?,?,?)",
@@ -108,7 +111,7 @@ def execute(db, a, state, resume, verify):
         sender = who if op == "confirm" else a.sender
         row = db.execute("""SELECT m.recipient,m.acknowledged,m.body,d.route,d.finished
             FROM messages m JOIN deliveries d USING(sender,request)
-            WHERE m.sender=? AND m.request=?""", (sender, a.request)).fetchone()
+            WHERE m.sender=? AND m.request=? AND d.disposition IS NULL""", (sender, a.request)).fetchone()
         check(row and not row["finished"], "Unknown or already finished request")
         turn = None
         if op == "confirm":

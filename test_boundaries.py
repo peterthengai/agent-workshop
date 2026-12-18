@@ -97,15 +97,15 @@ class Boundaries(unittest.TestCase):
         self.assertEqual(self.call("release", 2)["status"], "blocked")
         for name, sha in [("lift", old), ("wrong", new)]:
             with self.assertRaises(ValueError):
-                self.call("review", 1, "--document", name, sha, "--proof", "wrong")
-        self.call("review", 1, "--document", "lift", new, "--proof", "Recalculated at 200 kg")
+                self.call("review", 1, "--outcome", "approve", "--document", name, sha, "--proof", "wrong")
+        self.call("review", 1, "--outcome", "approve", "--document", "lift", new, "--proof", "Recalculated at 200 kg")
         shown = self.call("show", 1)
         self.assertEqual(shown["evidence"], proof)
         self.assertEqual([s["sha"] for s in shown["sources"]], [old, new])
         self.assertEqual(shown["sources"][-1]["proof"], "Recalculated at 200 kg")
         self.assertEqual(self.call("resume")["task_review"], [])
         with self.assertRaises(ValueError):
-            self.call("review", 1, "--document", "lift", new, "--proof", "duplicate")
+            self.call("review", 1, "--outcome", "approve", "--document", "lift", new, "--proof", "duplicate")
         self.call("claim", 2)
         self.assertEqual(self.call("brief")["review"], ["weights"])
 
@@ -123,10 +123,10 @@ class Boundaries(unittest.TestCase):
         new = self.source("Changed", old)
         latest = self.source("Updated", other, "dock")
         self.assertEqual(self.call("resume")["tasks"][0]["blocked_by"], [1])
-        self.call("review", 1, "--document", "lift", new, "--proof", "checked lift")
+        self.call("review", 1, "--outcome", "approve", "--document", "lift", new, "--proof", "checked lift")
         with self.assertRaises(ValueError):
             self.call("claim", 3)
-        self.call("review", 1, "--document", "dock", latest, "--proof", "checked dock")
+        self.call("review", 1, "--outcome", "approve", "--document", "dock", latest, "--proof", "checked dock")
         self.call("claim", 3)
         self.source("First", new)
         with self.assertRaises(ValueError):
@@ -156,7 +156,7 @@ class Boundaries(unittest.TestCase):
         self.call("finish", 1, "--evidence", new.upper())
         self.source("After", self.source("Before", new))
         self.assertEqual(self.call("show", 1)["blocked_by"], [1])
-        self.call("review", 1, "--document", "lift", new, "--proof", "rechecked", actor="peer")
+        self.call("review", 1, "--outcome", "approve", "--document", "lift", new, "--proof", "rechecked", actor="peer")
         self.assertEqual(self.call("show", 1)["sources"][-1]["actor"], "peer")
         self.assertEqual(self.call("resume")["task_review"], [])
 
@@ -180,15 +180,16 @@ class Boundaries(unittest.TestCase):
         digest = engine.digest(old)
         target = self.base / "restored"
         receipt = self.call("restore", old, target, "--sha256", digest)
-        self.assertEqual(receipt["checkpoint"]["schema"], 4)
+        self.assertEqual(receipt["checkpoint"]["schema"], 5)
         self.assertEqual(engine.digest(old), digest)
         self.assertEqual(self.call("status", root=target)["paused"], 1)
         self.assertEqual(self.call("job", "prior", root=target)["scope"], "current_notes")
         self.assertEqual(self.call("resume", root=target)["tasks"][0]["status"], "blocked")
-        self.call("review", 1, "--document", "file", sha, "--proof", "verified", root=target)
+        self.call("review", 1, "--outcome", "approve", "--document", "file", sha, "--proof", "verified", root=target)
         vault = self.base / "vault"
         saved = self.call("backup", vault, root=target)
         again = self.base / "again"
         self.call("recover", vault, saved["sha256"], again)
         self.assertEqual(self.call("show", 1, root=again), self.call("show", 1, root=target))
-        self.assertEqual(self.call("resume", root=again)["tasks"][0]["status"], "ready")
+        self.assertEqual(self.call("resume", root=again)["tasks"][0]["status"], "blocked")
+        self.assertTrue(self.call("show", 2, root=again)["held"])
