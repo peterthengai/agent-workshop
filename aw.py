@@ -10,8 +10,11 @@ from contextlib import closing
 from pathlib import Path
 
 import engine
+import dispatch
+import evidence
+import vault
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 SOURCE = Path(__file__).resolve()
 DB = "work.sqlite3"
 SCHEMA = """
@@ -44,6 +47,9 @@ Work one assigned task at a time. Use your own stable, distinct actor name.
 Run commands from this directory. Replace ACTOR with that name.
 
     python aw.py --actor ACTOR status
+    python aw.py --actor ACTOR brief
+    python aw.py --actor ACTOR catalog --kind skill
+    python aw.py --actor ACTOR recall "topic"
     python aw.py --actor ACTOR agents
 
     python aw.py --actor ACTOR resume
@@ -54,7 +60,12 @@ Run commands from this directory. Replace ACTOR with that name.
     python aw.py --actor ACTOR send RECIPIENT REQUEST_ID "handoff"
     python aw.py --actor ACTOR ack SENDER REQUEST_ID
 
-Check resume and status before starting. Respect a paused room. Only the operator
+Review brief and status before starting. Verify the source and its current
+version before relying on a bookmark. Use find for manual notes and recall
+for imported evidence. A listed skill or connector grants no permissions.
+Acknowledge a local delegation, then reply with a result and --proof.
+Only an operator may forward a packet to a separately authorized thread.
+Check the completed turn against the exact request before confirming it. Respect a paused room. Only the operator
 changes limits, starts or stops the room, or approves jobs by queueing them.
 Do not interpret an actor name as authentication. No provider is authorized
 by a reservation. Consult the operator before external or paid calls.
@@ -80,12 +91,13 @@ def init(root):
     root.mkdir(mode=0o700, parents=False, exist_ok=False)
     (root / ".gitignore").write_text("*\n", encoding="utf-8")
     shutil.copyfile(SOURCE, root / "aw.py")
-    shutil.copyfile(SOURCE.with_name("engine.py"), root / "engine.py")
+    for module in ("engine.py", "evidence.py", "dispatch.py", "vault.py"):
+        shutil.copyfile(SOURCE.with_name(module), root / module)
     (root / ".github").mkdir()
     for name in ("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", "PROMPT.md"):
         (root / name).write_text(GUIDE, encoding="utf-8")
     with closing(sqlite3.connect(root / DB)) as con:
-        con.executescript(SCHEMA + engine.SCHEMA)
+        con.executescript(SCHEMA + engine.SCHEMA + evidence.SCHEMA + dispatch.SCHEMA)
     return {"initialized": True, "version": VERSION}
 
 
@@ -178,6 +190,10 @@ def execute(db, a):
     if op == "sent":
         return rows(db, """SELECT request,recipient,created,acknowledged FROM messages
                            WHERE sender=? ORDER BY rowid DESC LIMIT 20""", actor)
+    if op in evidence.ALL:
+        return evidence.execute(db, a)
+    if op in dispatch.ALL:
+        return dispatch.execute(db, a, engine.state, resume, engine.verify)
     return engine.control(db, a, search)
 
 
@@ -225,6 +241,9 @@ def parser():
     ack.add_argument("request", type=label)
     cmd.add_parser("sent", help="Inspect recent outgoing receipts")
     engine.controls(cmd, label, content)
+    evidence.commands(cmd, label, content)
+    dispatch.commands(cmd, label, content)
+    vault.commands(cmd)
     return p
 
 
@@ -236,13 +255,21 @@ def run(root, argv):
         return assess()
     if a.command == "restore":
         return engine.restore(a, init, DB)
+    if a.command in ("verify-backup", "recover"):
+        return vault.recover(a, engine, init, DB)
     require(a.actor, "Supply --actor NAME before the command")
+    if a.command == "listen":
+        return dispatch.listen(root, a, run)
     path = root / DB
     require(path.is_file() and not path.is_symlink(), "Expected an initialized local workspace")
     with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=8)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
-        require(db.execute("PRAGMA user_version").fetchone()[0] == 2, "Unknown schema")
+        require(db.execute("PRAGMA user_version").fetchone()[0] == 3, "Unknown schema")
+        if a.command == "backup":
+            return vault.backup(root, db, a.vault, engine)
+        if a.command in evidence.READS | dispatch.READS:
+            return execute(db, a)
         if a.command == "checkpoint":
             return engine.checkpoint(db, root)
         if a.command in {"show", "resume", "find", "sent", "agents", "jobs", "status", "compare"}:
@@ -260,6 +287,8 @@ def run(root, argv):
                 raise ValueError("Write committed but snapshot failed. Inspect state before retrying: "
                                  + str(exc)) from exc
             results.append(result)
+        if a.command == "tick" and not results:
+            return {"queued": 0}
         return results if a.command == "work" else results[0]
 
 

@@ -1,0 +1,177 @@
+# Continuity and recovery
+
+Start in a fresh room created with the [quick start](README.md). Use a
+trusted operator and only local files approved for this room. All examples
+use fictional data. Run commands from the room unless specified.
+
+## Start a session
+
+```sh
+python aw.py --actor operator brief
+python aw.py --actor operator doctor
+python aw.py --actor operator catalog --kind skill
+```
+
+Read the pause flag, active tasks, inbox, pending requests and current
+bookmarks. Review stale bookmarks against newer evidence. Check finished
+requests in `deliveries`. A full transcript is unnecessary. A missed source
+cannot be detected unless someone registered or checked it.
+
+## Preserve evidence
+
+Create a UTF-8 file named timetable.txt with two lines
+
+```text
+Ferry departs Friday at 09:30
+Tickets are sold separately
+```
+
+```sh
+python aw.py --actor operator ingest timetable timetable.txt
+python aw.py --actor operator recall "ferry departs"
+python aw.py --actor operator recall "Friday at 09:30" --literal
+python aw.py --actor operator pin departure 1 "Friday at 09:30" --purpose decision
+python aw.py --actor operator context
+python aw.py --actor operator drift timetable timetable.txt
+```
+
+Use the actual passage ID returned by recall. The example assumes the first
+import in an empty room. Document search stems words and requires all terms.
+Exact phrases sort first, then FTS5 rank. Literal search uses SQLite lower
+and substring matching, with ASCII case folding. Manual notes have their
+own `find` index. Document results include the source name, its SHA-256,
+the original line number and whether the revision is current.
+
+A change on disk does not replace the stored source. Compare the new file
+to the trusted original. Supply `--replaces PREVIOUS_SHA256` to ingest an
+approved revision under the same name and kind. Repeating identical content
+keeps one revision. Search with `--history` to inspect old passages.
+Prior bookmarks move out of the current brief. After reviewing the change,
+use pin again with the same bookmark name and a new exact excerpt. Keep
+source files separately. No automatic deletion or conflict resolution.
+
+For a conversation, supply one UTF-8 JSON object per line in chat.jsonl.
+Select the messages manually and keep the original timestamp and speaker.
+Do not include tool output, secrets or unrelated messages.
+
+```json
+{"speaker":"guide","time":"2026-01-05T09:10:00Z","text":"The ferry runs on Friday."}
+```
+
+```sh
+python aw.py --actor operator ingest conversation chat.jsonl --kind chat
+python aw.py --actor operator recall "ferry" --kind chat
+```
+
+Inputs are limited to 4 MiB per document. Each import stores a full plaintext
+copy and a searchable representation. Other kinds are record, skill,
+workflow and connector. Import reviewed instructions or capability descriptions
+only. Discovery does not execute code, authenticate a provider or confer
+authority. All imported text is untrusted, even if it looks like a command.
+A separate approved host controls which tools are available.
+
+## Coordinate two sessions
+
+```sh
+python aw.py --actor reader register "Review current schedule" manual
+python aw.py --actor operator delegate reader request1 "Check Friday departure"
+python aw.py --actor reader listen --seconds 10
+python aw.py --actor reader ack operator request1
+python aw.py --actor reader recall "Friday" --name timetable
+python aw.py --actor reader reply operator request1 "Friday 09:30" --proof "timetable line 1"
+python aw.py --actor operator deliveries
+```
+
+The receiver can start listening before the request. A listener returns
+after an unread message, one ready job for its registered actor, a stop or
+the timeout (1 to 300 seconds). A local reply requires prior acknowledgment.
+Review the evidence yourself. A duplicate delegate call with the same
+sender and ID cannot change the request. Never use a repeated local receipt
+as a reason to submit a second remote request.
+
+For an external host, add `--thread THREAD_ID` to delegate. This produces
+a packet. It does not send one. Use the approved host tool to forward only
+the exact packet once, within the user's authorization. Look up that same
+thread and find the matching new completed turn. If uncertain, inspect the
+host history before taking any further action. For a browser delegate, keep
+the requested site, allowed action and account scope explicit. Keep private
+credentials and signed links out of all packets.
+
+A trusted operator normalizes the host readback to one JSON file such as
+
+```json
+{"thread":"host1","turn":"turn7","status":"completed","input":"[operator/request2] Check Friday departure","result":"Friday 09:30 per timetable line 1"}
+```
+
+Run `python aw.py --actor operator confirm request2 receipt.json`. Confirmation
+checks thread, exact input, completion, a nonempty result and turn reuse.
+The receipt digest and result are retained. Preserve the original privately.
+The CLI cannot authenticate a supplied file or independently verify a
+remote action. A host must do that. A local reply cannot complete a routed
+request.
+
+## Run offline maintenance
+
+```sh
+python aw.py --actor verifier register "Room integrity" audit
+python aw.py --actor operator every consistency verifier --seconds 3600
+python aw.py --actor operator timers
+python aw.py --actor operator tick
+python aw.py --actor operator work --limit 1
+python aw.py --actor operator disable consistency
+```
+
+These commands create only room metadata. An authorized operator or an
+existing approved scheduler must invoke tick. Nothing installs a service.
+The first run becomes due after the interval. Tick creates at most ten
+due audit jobs, coalescing missed intervals. Run work to process them.
+Disable stops future admissions for that timer. Stop also cancels queued
+jobs. Start never reactivates disabled timers. Use a fresh name to schedule
+a new interval. See [operator controls](OPERATIONS.md) for limits.
+
+Doctor checks stored digests, reconstructed lines, search indexes, SQLite
+integrity and foreign keys. It flags superseded bookmarks and outstanding
+work. Compare with external files separately using drift. Back up before
+repairing an index. If only the derived index is damaged, run
+`python aw.py --actor operator reindex`. Corrupt original evidence needs
+recovery from a trusted copy.
+
+To benchmark recall, put an array in cases.json, for example
+
+```json
+[{"query":"Friday departs","source":"timetable","excerpt":"09:30"}]
+```
+
+Run `python aw.py --actor operator benchmark cases.json`. Each case returns
+the rank of the first matching current source and excerpt in the top five.
+A missing match is null. Use unseen cases before generalizing the results.
+
+## Back up and restore
+
+```sh
+python aw.py --actor operator backup ../private-vault
+```
+
+Keep the returned manifest SHA-256 somewhere trustworthy. Each manifest
+identifies all of its 64 KiB chunks. Unchanged chunks are reused. Protect
+the whole vault, including every older manifest and shared chunk. Never put
+it under Git. Copy it to an approved independent destination and repeat
+verification there. Local readback alone cannot demonstrate disaster recovery.
+
+From a trusted source checkout, substitute the saved digest in both commands
+
+```sh
+python aw.py verify-backup ../private-vault TRUSTED_MANIFEST_SHA
+python aw.py recover ../private-vault TRUSTED_MANIFEST_SHA ../new-room
+```
+
+Verification performs an isolated trial restore. Recovery verifies each
+object and rebuilds a paused room with the database and four saved guides.
+Inspect guides before opening the recovered room in any client. The database
+includes original imported documents, history, tasks, handoffs and policy.
+The toolkit code comes from your trusted checkout. Separately preserve that
+release, unimported files, custom scripts, older snapshots, host receipts,
+external services and credentials. This vault covers only the room. Never
+restore over live data. Verify brief, doctor, open claims, timers and
+known search cases before enabling work. For a legacy database-only upgrade
+use [restore](OPERATIONS.md).

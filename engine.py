@@ -4,6 +4,9 @@ import json
 import os
 import sqlite3
 import uuid
+
+import evidence
+import dispatch
 from contextlib import closing
 from pathlib import Path
 
@@ -103,6 +106,8 @@ def controls(cmd, label, content):
     cmd.add_parser("jobs")
     work = cmd.add_parser("work", help="Run a bounded batch of approved operations")
     work.add_argument("--limit", type=int, default=1, choices=range(1, 11))
+    work.add_argument("--mine", action="store_true")
+    work.add_argument("--epoch", type=int)
     trial = cmd.add_parser("trial", help="Record one operator-scored synthetic trial")
     trial.add_argument("trial", type=label)
     trial.add_argument("client", type=label)
@@ -159,6 +164,7 @@ def control(db, a, search):
     if op in ("stop", "start"):
         db.execute("UPDATE policy SET epoch=epoch+1, paused=?", (int(op == "stop"),))
         if op == "stop":
+            db.execute("UPDATE timers SET enabled=0")
             db.execute("""UPDATE jobs SET status='cancelled',ended=CURRENT_TIMESTAMP
                           WHERE status='queued'""")
         return state(db)
@@ -189,12 +195,14 @@ def control(db, a, search):
     if op == "jobs":
         return select(db, "SELECT * FROM jobs ORDER BY rowid DESC LIMIT 50")
     if op == "work":
-        capacity(db)
+        s = capacity(db)
+        check(a.epoch is None or a.epoch == s["epoch"], "Worker was interrupted")
         # Process just one operation per transaction. No shell, network or model calls.
         todo = select(db, """
             SELECT j.* FROM jobs j LEFT JOIN jobs dep ON j.prerequisite=dep.id
             WHERE j.status='queued' AND (j.prerequisite IS NULL OR dep.status='done')
-            ORDER BY j.rowid LIMIT 1""")
+            AND (? IS NULL OR j.agent=?)
+            ORDER BY j.rowid LIMIT 1""", who if a.mine else None, who)
         if not todo:
             return None
         j = todo[0]
@@ -231,6 +239,8 @@ def verify(db):
         SELECT 1 FROM lookup l LEFT JOIN notes n ON n.id=l.rowid WHERE n.id IS NULL
         LIMIT 1""").fetchone(), "Stale search index")
     db.execute("INSERT INTO lookup(lookup) VALUES('integrity-check')")
+    if db.execute("PRAGMA user_version").fetchone()[0] == 3:
+        evidence.verify(db)
 
 
 def digest(path):
@@ -270,13 +280,16 @@ def restore(a, init, filename):
     check(digest(src) == a.sha256, "Snapshot checksum mismatch")
     with closing(sqlite3.connect(src.as_uri() + "?immutable=1", uri=True)) as original:
         version = original.execute("PRAGMA user_version").fetchone()[0]
-        check(version in (1, 2), "Unsupported snapshot")
+        check(version in (1, 2, 3), "Unsupported snapshot")
         with closing(sqlite3.connect(":memory:")) as tmp:
             original.backup(tmp)
             verify(tmp)
             tmp.rollback()
             if version == 1:
                 tmp.executescript(SCHEMA)
+            if version < 3:
+                tmp.executescript(evidence.SCHEMA + dispatch.SCHEMA)
+            tmp.execute("UPDATE timers SET enabled=0")
             # A recovered queue must never start running on its own.
             tmp.execute("UPDATE policy SET paused=1, epoch=epoch+1")
             tmp.commit()

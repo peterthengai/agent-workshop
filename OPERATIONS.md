@@ -22,7 +22,7 @@ remain visible. Evidence, receipts, release and close remain available.
 **Cancel independent client runs, subagents and schedules in their own
 systems.** This tool has no authority over them. Confirm they actually stopped
 before closing orphaned tickets. To reopen admissions, run
-`python aw.py --actor operator start`. Cancelled jobs stay cancelled.
+`python aw.py --actor operator start`. Cancelled jobs stay cancelled. Timers stay disabled.
 
 ## Discover agents and run two dependent operations
 
@@ -93,7 +93,7 @@ or automatically saved as a finding. The child process runs with your local perm
 
 ## Recover or upgrade
 
-Each successful mutation creates a full plaintext SQLite snapshot and JSON
+Each successful room record mutation creates a full plaintext SQLite snapshot and JSON
 receipt in `checkpoints/`. Monitor disk space. There is no automatic cleanup.
 A snapshot failure after commit leaves the change in the live database.
 Inspect state before retrying. To take a fresh snapshot on demand, run
@@ -110,7 +110,7 @@ python aw.py restore ../old-room/checkpoints/ID.sqlite3 ../recovered --sha256 TR
 
 For 0.1 rooms, stop all writers first and take a trusted standalone SQLite
 backup of work.sqlite3. Compute its SHA-256 independently. Never point restore
-at an active database. Restore accepts schema 1 or 2, creates new guides and
+at an active database. Restore accepts schemas 1 through 3, creates new guides and
 copies the database into a paused room. It leaves the source alone. Custom
 guides and older snapshot files remain in the old room. Keep the original
 until you confirm the new copy. Check status, agents, open tasks, jobs and

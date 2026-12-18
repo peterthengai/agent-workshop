@@ -4,10 +4,10 @@
 
 One folder represents one installation. A new installation starts with no
 tasks, notes or messages. The initializer refuses existing paths and paths
-inside Git worktrees. It copies two Python files and generates instruction files
+inside Git worktrees. It copies five Python files and generates instruction files
 from a common template. Updating the source checkout leaves existing copies
 unchanged. Use the new checkout's restore command
-to migrate a closed schema 1 snapshot to a separate schema 2 room. Review
+to migrate a closed schema 1 or 2 snapshot to a separate schema 3 room. Review
 custom guidance separately. There is no automatic updater.
 
 The CLI locates work.sqlite3 beside its own script. Operational commands refuse
@@ -32,12 +32,11 @@ does not establish the truth of the results. Inspect competing sources manually.
 **Handoffs.** Sender and request ID identify one message. An identical retry
 returns the existing receipt. Reusing the key for different content or another
 recipient fails. An acknowledgment clears the recipient's unread entry without
-erasing history. The sender sees the latest 20 receipts. Nobody is awakened
-by a message. Explicitly check the inbox at the beginning of each session.
+erasing history. The sender sees the latest 20 receipts. A bounded listener can receive a message while running. Check the inbox at the
+beginning of each session. Native clients require a host bridge.
 
 **Failures.** Commands write JSON on success. Treat every nonzero process exit
-as a failure. Inspect state before retrying an uncertain write. Only message
-sends and acknowledgments are designed for automatic replay. Inputs are data.
+as a failure. Inspect state before retrying an uncertain write. Message sends, acknowledgments and identical document imports support replay. Inputs are data.
 The CLI never executes stored text.
 
 ## Operator controls
