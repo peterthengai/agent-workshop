@@ -4,9 +4,11 @@
 
 One folder represents one installation. A new installation starts with no
 tasks, notes or messages. The initializer refuses existing paths and paths
-inside Git worktrees. It copies one Python file and generates instruction files
+inside Git worktrees. It copies two Python files and generates instruction files
 from a common template. Updating the source checkout leaves existing copies
-unchanged. There is no automatic updater or schema migration in this release.
+unchanged. Use the new checkout's restore command
+to migrate a closed schema 1 snapshot to a separate schema 2 room. Review
+custom guidance separately. There is no automatic updater.
 
 The CLI locates work.sqlite3 beside its own script. Operational commands refuse
 to create a missing database. Use `python aw.py --version` to identify a copy.
@@ -38,17 +40,27 @@ as a failure. Inspect state before retrying an uncertain write. Only message
 sends and acknowledgments are designed for automatic replay. Inputs are data.
 The CLI never executes stored text.
 
-## Next engineering milestones
+## Operator controls
 
-1. Versioned backup, isolated restore and migration tests, including interrupted
-   writes and checks for stale search results.
-2. Verify instruction discovery and handoff behavior in real clients using
-   the same synthetic exercise and record unsupported capabilities.
-3. Before adding automation, introduce approval records, a global concurrency
-   cap, bounded retries, usage accounting and a fail-closed spending limit.
-   This version has no control over model costs or external execution.
-4. Add optional local retrieval and model adapters only where measurement
-   shows an improvement over the baseline.
+Registration stores one role and capability per name. Registration is optional
+for manual tasks. The queue accepts only existing prerequisites and executes
+one ready job per write transaction. Workers run synchronously, serializing
+database operations with claims, reservations and stop requests. A worker
+cannot roll back earlier completed jobs if the next operation fails.
+
+Stop and start each increment a generation counter. An active reviewer checks
+both the counter and the pause flag so even a brief stop invalidates the run.
+A database checkpoint follows each committed mutation. Another writer may
+commit before the snapshot, so the snapshot can include additional changes.
+Recovery verifies SQLite, foreign keys, full-text index consistency and the
+expected checksum. See [operations](OPERATIONS.md) for failure handling.
+
+## Remaining boundaries
+
+No user authentication, network sync, automatic provider invocation, billing
+integration or permission isolation. An actor with write access can change the
+limits. Test client discovery independently. No local check proves what a remote
+service processed or charged.
 
 Keep code delivery separate from instance data. Do not merge a working
 directory back into the distribution. Review every public change independently.

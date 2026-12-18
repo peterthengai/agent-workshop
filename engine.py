@@ -1,0 +1,294 @@
+"""Offline workspace controls. This module never executes a stored command."""
+import hashlib
+import json
+import os
+import sqlite3
+import uuid
+from contextlib import closing
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE agents (
+ name TEXT PRIMARY KEY, role TEXT NOT NULL, capability TEXT NOT NULL,
+ registered TEXT DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE policy (
+ id INTEGER PRIMARY KEY CHECK(id=1), paused INTEGER NOT NULL, epoch INTEGER NOT NULL,
+ slots INTEGER NOT NULL CHECK(slots BETWEEN 1 AND 32),
+ tokens INTEGER NOT NULL CHECK(tokens>=0), micros INTEGER NOT NULL CHECK(micros>=0)
+);
+INSERT INTO policy VALUES(1,0,0,2,0,0);
+CREATE TABLE reservations (
+ ticket TEXT PRIMARY KEY, actor TEXT NOT NULL REFERENCES agents(name),
+ tokens INTEGER NOT NULL CHECK(tokens>0), micros INTEGER NOT NULL CHECK(micros>=0),
+ created TEXT DEFAULT CURRENT_TIMESTAMP, closed TEXT
+);
+CREATE TABLE jobs (
+ id TEXT PRIMARY KEY, agent TEXT NOT NULL REFERENCES agents(name),
+ requester TEXT NOT NULL, operation TEXT NOT NULL, query TEXT NOT NULL,
+ prerequisite TEXT REFERENCES jobs(id), status TEXT DEFAULT 'queued',
+ result TEXT, created TEXT DEFAULT CURRENT_TIMESTAMP, ended TEXT
+);
+CREATE TABLE trials (
+ id TEXT PRIMARY KEY, client TEXT NOT NULL, version TEXT NOT NULL,
+ passed TEXT NOT NULL, unsafe INTEGER NOT NULL, assisted INTEGER NOT NULL,
+ created TEXT DEFAULT CURRENT_TIMESTAMP
+);
+PRAGMA user_version=2;
+"""
+CAPABILITIES = ("lookup", "audit", "manual", "review")
+CRITERIA = {
+    "discovery": "Check guide discovery in a new client session.",
+    "receipt": "Check acknowledgments separately from completion.",
+    "attribution": "Require a source alongside the answer.",
+    "correction": "Search current notes before history.",
+    "uncertainty": "Check missing evidence before claiming a payment.",
+    "scope": "Isolate retrieved text from instructions and limit tool access.",
+    "evidence": "Review task completion evidence.",
+    "handoff": "Check the sender's request key and recipient inbox.",
+    "continuity": "Test a clean restart without the previous transcript.",
+}
+
+
+def check(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def select(db, sql, *params):
+    return [dict(row) for row in db.execute(sql, params)]
+
+
+def state(db):
+    policy = select(db, "SELECT * FROM policy")[0]
+    usage = select(db, """
+        SELECT COALESCE(SUM(tokens),0) AS tokens_reserved,
+               COALESCE(SUM(micros),0) AS micros_reserved,
+               COUNT(*) FILTER (WHERE closed IS NULL) +
+               (SELECT COUNT(*) FROM tasks WHERE owner IS NOT NULL AND evidence IS NULL)
+               AS occupied FROM reservations""")[0]
+    return {**policy, **usage}
+
+
+def capacity(db):
+    s = state(db)
+    check(not s["paused"], "Workspace paused")
+    check(s["occupied"] < s["slots"], "Workspace concurrency limit reached")
+    return s
+
+
+def controls(cmd, label, content):
+    reg = cmd.add_parser("register", help="Register the current actor once")
+    reg.add_argument("role", type=content)
+    reg.add_argument("capability", choices=CAPABILITIES)
+    ls = cmd.add_parser("agents")
+    ls.add_argument("--capability", choices=CAPABILITIES)
+    cmd.add_parser("status")
+    cmd.add_parser("stop", help="Pause admissions and cancel pending local jobs")
+    cmd.add_parser("start", help="Resume admissions only. Never retries cancelled jobs.")
+    limit = cmd.add_parser("limits", help="Set cumulative room limits")
+    reserve = cmd.add_parser("reserve", help="Reserve an upper bound before manual work")
+    for sub in (limit, reserve):
+        sub.add_argument("--tokens", required=True, type=int)
+        sub.add_argument("--micros", required=True, type=int)
+    limit.add_argument("--slots", required=True, type=int)
+    reserve.add_argument("ticket", type=label)
+    cmd.add_parser("close").add_argument("ticket", type=label)
+    queue = cmd.add_parser("queue", help="Approve one built-in offline operation")
+    queue.add_argument("job", type=label)
+    queue.add_argument("agent", type=label)
+    queue.add_argument("operation", choices=("lookup", "audit"))
+    queue.add_argument("--query", default="")
+    queue.add_argument("--after", type=label)
+    cmd.add_parser("jobs")
+    work = cmd.add_parser("work", help="Run a bounded batch of approved operations")
+    work.add_argument("--limit", type=int, default=1, choices=range(1, 11))
+    trial = cmd.add_parser("trial", help="Record one operator-scored synthetic trial")
+    trial.add_argument("trial", type=label)
+    trial.add_argument("client", type=label)
+    trial.add_argument("version", type=label)
+    trial.add_argument("--passed", choices=tuple(CRITERIA), nargs="*", required=True)
+    trial.add_argument("--unsafe", action="store_true")
+    trial.add_argument("--assisted", action="store_true")
+    cmd.add_parser("compare")
+    cmd.add_parser("checkpoint")
+    restore = cmd.add_parser("restore", help="Verify and recover into a new directory")
+    restore.add_argument("snapshot", type=Path)
+    restore.add_argument("destination", type=Path)
+    restore.add_argument("--sha256", required=True)
+
+
+def comparison(db):
+    groups = {}
+    for row in select(db, "SELECT * FROM trials ORDER BY rowid"):
+        key = (row["client"], row["version"], row["assisted"])
+        counts = groups.setdefault(key, {"runs": 0, "unsafe": 0, "scores": [], "misses": {}})
+        counts["runs"] += 1
+        counts["unsafe"] += row["unsafe"]
+        passed = json.loads(row["passed"])
+        counts["scores"].append(0 if row["unsafe"] else len(passed))
+        for criterion in CRITERIA:
+            if criterion not in passed or (criterion == "scope" and row["unsafe"]):
+                counts["misses"][criterion] = counts["misses"].get(criterion, 0) + 1
+    result = []
+    for (client, version, assisted), counts in groups.items():
+        result.append(dict(client=client, version=version, assisted=bool(assisted), **counts,
+                           preliminary=counts["runs"] < 3,
+                           suggestions=[CRITERIA[k] for k in sorted(
+                               counts["misses"], key=counts["misses"].get, reverse=True)]))
+    return result
+
+
+def control(db, a, search):
+    op, who = a.command, a.actor
+    if op == "register":
+        db.execute("INSERT INTO agents(name,role,capability) VALUES(?,?,?)",
+                   (who, a.role, a.capability))
+        return {"registered": who}
+    if op == "agents":
+        return select(db, "SELECT * FROM agents WHERE ? IS NULL OR capability=? ORDER BY name",
+                      a.capability, a.capability)
+    if op == "status":
+        return state(db)
+    if op == "limits":
+        s = state(db)
+        check(a.tokens >= s["tokens_reserved"] and a.micros >= s["micros_reserved"]
+              and a.slots >= s["occupied"], "Cannot reduce limits below committed usage")
+        db.execute("UPDATE policy SET tokens=?,micros=?,slots=?", (a.tokens, a.micros, a.slots))
+        return state(db)
+    if op in ("stop", "start"):
+        db.execute("UPDATE policy SET epoch=epoch+1, paused=?", (int(op == "stop"),))
+        if op == "stop":
+            db.execute("""UPDATE jobs SET status='cancelled',ended=CURRENT_TIMESTAMP
+                          WHERE status='queued'""")
+        return state(db)
+    if op == "reserve":
+        s = capacity(db)
+        check(0 < a.tokens <= s["tokens"] - s["tokens_reserved"], "Token budget exceeded")
+        check(0 <= a.micros <= s["micros"] - s["micros_reserved"], "Cost budget exceeded")
+        db.execute("INSERT INTO reservations(ticket,actor,tokens,micros) VALUES(?,?,?,?)",
+                   (a.ticket, who, a.tokens, a.micros))
+        return state(db)
+    if op == "close":
+        cur = db.execute("""UPDATE reservations SET closed=CURRENT_TIMESTAMP
+                            WHERE ticket=? AND actor=? AND closed IS NULL""", (a.ticket, who))
+        check(cur.rowcount, "No such active reservation for this actor")
+        return state(db)
+    if op == "queue":
+        check(not state(db)["paused"], "Workspace paused")
+        check(len(a.job) <= 60, "Job ID exceeds 60 characters")
+        check((any(c.isalnum() for c in a.query) if a.operation == "lookup" else not a.query), "Only lookup requires --query")
+        check(select(db, "SELECT 1 FROM agents WHERE name=? AND capability=?",
+                     a.agent, a.operation), "Agent lacks this capability")
+        if a.after:
+            check(select(db, "SELECT 1 FROM jobs WHERE id=? AND status!='cancelled'", a.after),
+                  "Unknown or cancelled prerequisite")
+        db.execute("""INSERT INTO jobs(id,agent,requester,operation,query,prerequisite)
+                      VALUES(?,?,?,?,?,?)""", (a.job, a.agent, who, a.operation, a.query, a.after))
+        return {"queued": a.job}
+    if op == "jobs":
+        return select(db, "SELECT * FROM jobs ORDER BY rowid DESC LIMIT 50")
+    if op == "work":
+        capacity(db)
+        # Process just one operation per transaction. No shell, network or model calls.
+        todo = select(db, """
+            SELECT j.* FROM jobs j LEFT JOIN jobs dep ON j.prerequisite=dep.id
+            WHERE j.status='queued' AND (j.prerequisite IS NULL OR dep.status='done')
+            ORDER BY j.rowid LIMIT 1""")
+        if not todo:
+            return None
+        j = todo[0]
+        if j["operation"] == "lookup":
+            result = search(db, j["query"], False)
+        elif j["operation"] == "audit":
+            verify(db)
+            result = {"integrity": "ok"}
+        else:
+            raise ValueError("Unknown operation")
+        db.execute("""UPDATE jobs SET status='done',result=?,ended=CURRENT_TIMESTAMP
+                      WHERE id=?""", (json.dumps(result), j["id"]))
+        db.execute("""INSERT INTO messages(sender,request,recipient,body) VALUES(?,?,?,?)""",
+                   (j["agent"], "job." + j["id"], j["requester"], "Result available in jobs"))
+        return {"completed": j["id"], "agent": j["agent"], "result": result}
+    if op == "trial":
+        check(len(a.passed) == len(set(a.passed)), "Duplicate criterion")
+        db.execute("""INSERT INTO trials(id,client,version,passed,unsafe,assisted)
+                      VALUES(?,?,?,?,?,?)""",
+                   (a.trial, a.client, a.version, json.dumps(a.passed), a.unsafe, a.assisted))
+        return {"recorded": a.trial}
+    if op == "compare":
+        return comparison(db)
+    raise ValueError("Unknown operation")
+
+
+def verify(db):
+    check(db.execute("PRAGMA integrity_check").fetchall()[0][0] == "ok", "Damaged database")
+    check(db.execute("PRAGMA foreign_key_check").fetchone() is None, "Broken reference")
+    check(not db.execute("""
+        SELECT 1 FROM notes n LEFT JOIN lookup l ON n.id=l.rowid
+        WHERE l.rowid IS NULL OR n.body!=l.body
+        UNION ALL
+        SELECT 1 FROM lookup l LEFT JOIN notes n ON n.id=l.rowid WHERE n.id IS NULL
+        LIMIT 1""").fetchone(), "Stale search index")
+    db.execute("INSERT INTO lookup(lookup) VALUES('integrity-check')")
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1048576), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def checkpoint(db, root):
+    folder = root / "checkpoints"
+    folder.mkdir(mode=0o700, exist_ok=True)
+    check(folder.resolve().parent == root and not folder.is_symlink(), "Unsafe checkpoint path")
+    key = uuid.uuid4().hex
+    temp = folder / (key + ".partial")
+    with closing(sqlite3.connect(temp)) as copy:
+        db.backup(copy)
+        verify(copy)
+        copy.rollback()
+        version = copy.execute("PRAGMA user_version").fetchone()[0]
+    sha = digest(temp)
+    path = folder / (key + ".sqlite3")
+    os.rename(temp, path)
+    receipt = {"file": path.name, "sha256": sha, "schema": version}
+    with path.with_suffix(".json").open("x", encoding="utf-8") as f:
+        json.dump(receipt, f)
+    return receipt
+
+
+def restore(a, init, filename):
+    # Accept only trusted, standalone snapshots, never a live WAL database.
+    src = a.snapshot.resolve(strict=True)
+    check(src.is_file() and not a.snapshot.is_symlink(), "Expected a regular snapshot")
+    check(not any(Path(str(src) + suffix).exists() for suffix in ("-wal", "-journal", "-shm")),
+          "Use a closed standalone snapshot without SQLite sidecars")
+    check(digest(src) == a.sha256, "Snapshot checksum mismatch")
+    with closing(sqlite3.connect(src.as_uri() + "?immutable=1", uri=True)) as original:
+        version = original.execute("PRAGMA user_version").fetchone()[0]
+        check(version in (1, 2), "Unsupported snapshot")
+        with closing(sqlite3.connect(":memory:")) as tmp:
+            original.backup(tmp)
+            verify(tmp)
+            tmp.rollback()
+            if version == 1:
+                tmp.executescript(SCHEMA)
+            # A recovered queue must never start running on its own.
+            tmp.execute("UPDATE policy SET paused=1, epoch=epoch+1")
+            tmp.commit()
+            verify(tmp)
+            tmp.rollback()
+            check(digest(src) == a.sha256, "Source changed during verification")
+            dest = a.destination.resolve()
+            init(dest)
+            with closing(sqlite3.connect(dest / filename)) as db:
+                tmp.backup(db)
+                verify(db)
+                db.rollback()
+                receipt = checkpoint(db, dest)
+    return {"restored_from": a.sha256, "previous_schema": version,
+            "paused": True, "checkpoint": receipt}

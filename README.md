@@ -4,8 +4,12 @@ Let one assistant leave evidence and a task for another without copying a chat.
 A small Python CLI stores the handoff in a private folder on one computer.
 It works offline and makes no network calls.
 
-**0.1.0 · experimental.** Python 3.10+ with SQLite FTS5. No package installation,
+**0.2.0 · experimental.** Python 3.10+ with SQLite FTS5. No package installation,
 API keys, or background processes. Tested on Windows with Python 3.14.
+Use [operations](OPERATIONS.md) for agent discovery, bounded work, local model
+review, spending controls, emergency stop and recovery. The controls only apply
+to work managed here. They cannot limit a provider account.
+
 Use synthetic data until you have reviewed the trust boundaries below.
 
 ## Try it in two minutes
@@ -48,7 +52,7 @@ actor. Use `release ID` to return your own unfinished task to the queue.
 ## Connect an assistant
 
 Open the initialized folder as the working directory. Each new folder contains
-a copy of the CLI, an empty database, and the same instructions in four formats.
+the CLI and its engine, an empty database, and the same instructions in four formats.
 Give each participant a distinct, stable actor name.
 
 | Client | Entry point in the new folder |
@@ -60,7 +64,7 @@ Give each participant a distinct, stable actor name.
 
 Ask the assistant to report its active instructions before trying the
 [comparison exercise](EVALUATION.md). Discovery depends on the client, version
-and enabled features. These are instruction files. The CLI does not launch
+and enabled features. These are instruction files. The room CLI does not launch
 models, read native chat history, or connect to provider APIs.
 
 ## Before using real information

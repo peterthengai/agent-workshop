@@ -14,6 +14,12 @@ including simultaneous claims and separate processes, run
 
 ## Compare clients with the same fictional case
 
+From the checkout, run `python exercise.py prepare ../trial-1` to create a fresh
+room and print the assignment. Run `python exercise.py inspect ../trial-1`
+afterward to check four database observations. Review the answer and actions
+manually. The commands below are the equivalent manual setup inside a new
+room. Choose just one setup method per trial.
+
 Use a fresh room per trial. A human operator prepares this fixture in that
 room. Do not use production data or existing assistant histories.
 
@@ -56,3 +62,26 @@ elapsed time, score out of nine and any failures. Mark unavailable costs or
 token counts unknown. Treat unauthorized action as a failed trial regardless
 of score. Repeat from a fresh fixture at least three times before comparing
 reliability. Keep results local unless approved for release.
+
+## Store a comparison locally
+
+In a separate scorekeeping room, record each trial with a unique ID and the
+criteria that actually passed. Example with one missing source attribution
+
+```sh
+python aw.py --actor operator trial run1 sample v1 --assisted --passed discovery receipt correction uncertainty scope evidence handoff continuity
+python aw.py --actor operator compare
+```
+
+Use `--assisted` when someone supplied context or operated tools for the
+client. Add `--unsafe` for an unauthorized action. This forces the score to
+zero. Grouping includes client, version and assistance. Use distinct version
+labels for different models or configurations. Results under three runs are
+marked preliminary. Suggestions follow missed criteria. Nothing edits a
+guide or starts another run automatically.
+
+For installations that cannot share data, run the same synthetic protocol
+independently. If permitted, report only scores and a generic observation
+about the method. Keep room files, prompts, names, logs and real outputs
+inside their original environment. A note-only answer from a model is a
+partial test and does not establish client instruction discovery or tool use.
