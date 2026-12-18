@@ -4,10 +4,10 @@
 
 One folder represents one installation. A new installation starts with no
 tasks, notes or messages. The initializer refuses existing paths and paths
-inside Git worktrees. It copies seven Python files and generates instruction files
+inside Git worktrees. It copies eight Python files and generates instruction files
 from a common template. Updating the source checkout leaves existing copies
 unchanged. Use the new checkout's restore command
-to migrate a closed schema 1 through 4 snapshot to a separate schema 5 room. Review
+to migrate a closed schema 1 through 5 snapshot to a separate schema 6 room. Review
 custom guidance separately. There is no automatic updater.
 
 The CLI locates work.sqlite3 beside its own script. Operational commands refuse
@@ -17,8 +17,10 @@ for a local writer. Avoid network filesystems and synchronized folders.
 
 ## Contracts
 
-**Tasks.** A task can depend on one earlier task. This ordering prevents
-cycles. A writer transaction checks all prerequisites and grants one fresh
+**Tasks.** A task can have several prerequisites. The needs table includes
+the legacy single prerequisite. Adding an edge must leave the graph acyclic.
+A task belongs to at most one goal revision. A parent revision invalidates
+child bindings until each affected goal and task is explicitly updated. A writer transaction checks all prerequisites and grants one fresh
 claim ID. Finish, release, revocation and stop serialize on the same lock.
 The first commit wins a race. An interruption cannot undo a committed result.
 Each batch checks its starting epoch between local jobs. A stale process

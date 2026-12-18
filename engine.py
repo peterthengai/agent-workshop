@@ -9,6 +9,7 @@ import evidence
 import dispatch
 import recovery
 import lifecycle
+import objectives
 from contextlib import closing
 from pathlib import Path
 
@@ -277,6 +278,8 @@ def verify(db):
         evidence.verify_links(db)
     if version >= 5:
         recovery.verify(db)
+    if version >= 6:
+        objectives.verify(db)
 
 
 def digest(path):
@@ -316,7 +319,7 @@ def restore(a, init, filename):
     check(digest(src) == a.sha256, "Snapshot checksum mismatch")
     with closing(sqlite3.connect(src.as_uri() + "?immutable=1", uri=True)) as original:
         version = original.execute("PRAGMA user_version").fetchone()[0]
-        check(version in (1, 2, 3, 4, 5), "Unsupported snapshot")
+        check(version in (1, 2, 3, 4, 5, 6), "Unsupported snapshot")
         with closing(sqlite3.connect(":memory:")) as tmp:
             original.backup(tmp)
             verify(tmp)
@@ -330,6 +333,8 @@ def restore(a, init, filename):
                 evidence.backfill(tmp)
             if version < 5:
                 tmp.executescript(lifecycle.SCHEMA + recovery.SCHEMA)
+            if version < 6:
+                tmp.executescript(objectives.SCHEMA)
             recovery.suspend(tmp, "restore", restore=True)
             tmp.execute("UPDATE timers SET enabled=0")
             # A recovered queue must never start running on its own.

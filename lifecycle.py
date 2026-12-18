@@ -3,6 +3,7 @@ import json
 import uuid
 
 import evidence
+import objectives
 from evidence import require
 
 SCHEMA = """
@@ -38,7 +39,7 @@ CREATE VIEW task_blocks AS
  SELECT task,origin FROM blocked;
 """
 
-KEYED = {"add", "note", "register", "reserve", "queue", "trial", "every", "ingest", "pin"}
+KEYED = {"goal", "requirement", "add", "note", "register", "reserve", "queue", "trial", "every", "ingest", "pin"}
 ACTIONS = {"claim", "finish", "release", "revoke", "verify", "review"}
 
 
@@ -56,6 +57,10 @@ def create(db, a, execute):
     if a.command == "ingest":
         a.raw = evidence.read(a.path)
         payload["sha"] = evidence.fingerprint(a.raw)
+    if a.command == "add" and not a.goal and not a.resource and len(a.after) <= 1:
+        # Preserve v5 fingerprints for unchanged single-prerequisite calls.
+        del payload["goal"], payload["resource"]
+        payload["after"] = a.after[0] if a.after else None
     digest = evidence.fingerprint(json.dumps(payload, sort_keys=True, default=str).encode())
     prior = db.execute("SELECT fingerprint,result FROM requests WHERE actor=? AND key=?",
                        (a.actor, a.key)).fetchone()
@@ -114,11 +119,7 @@ def claim(db, t, a, capacity):
     rework = t["stage"] in ("rejected", "revision")
     require(rework == a.rework and not t["claim"] and (rework or t["stage"] == "open"),
             "Task is not available for this claim")
-    # Rework may replace the task's own stale evidence, never an ancestor's.
-    if t["dependency"] is not None:
-        require(db.execute("""SELECT 1 FROM tasks WHERE id=? AND evidence IS NOT NULL
-                            AND id NOT IN (SELECT task FROM task_blocks)""",
-                           (t["dependency"],)).fetchone(), "Prerequisite blocked")
+    objectives.available(db, a.task)
     token = uuid.uuid4().hex
     db.execute("""UPDATE tasks SET owner=?,claim=?,evidence=NULL,completed=NULL,stage=?
                   WHERE id=?""", (a.actor, token, "reworking" if rework else "open", a.task))
@@ -135,6 +136,7 @@ def finish(db, t, a):
     db.execute("""UPDATE tasks SET stage=?,claim=NULL,evidence=?,completed=CURRENT_TIMESTAMP,
                   consequential=? WHERE id=?""",
                (stage, a.evidence, int(stage != "done"), a.task))
+    db.execute("UPDATE transfers SET state='expired' WHERE kind='task' AND generation=? AND state='offered'", (t["claim"],))
     event(db, a.task, a.actor, stage, a.evidence, t["claim"])
     return {"task": a.task, "status": stage}
 
@@ -181,6 +183,9 @@ def decide(db, t, a):
 def execute(db, a, capacity, interrupt):
     t = db.execute("SELECT * FROM tasks WHERE id=?", (a.task,)).fetchone()
     require(t and not t["held"], "Task missing or awaiting reconciliation")
+    if a.command not in ("release", "revoke"):
+        require(not db.execute("SELECT 1 FROM suspended WHERE id=?", (a.task,)).fetchone(),
+                "Suspended scope or outdated goal")
     if a.command == "claim":
         return claim(db, t, a, capacity)
     if a.command in ("release", "revoke"):

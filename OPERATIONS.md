@@ -25,6 +25,55 @@ systems.** This tool has no authority over them. Confirm they actually stopped
 before closing orphaned tickets. To reopen admissions, run
 `python aw.py --actor operator start`. Cancelled jobs stay cancelled. Timers stay disabled.
 
+## Objectives and scheduling
+
+Use a new room for this example. The goal owner can revise the goal and
+record the source of each requirement. Replace CLAIM and OFFER with returned IDs.
+
+```sh
+python aw.py --actor lead goal route "Plan ferry crossing" --source "request 1"
+python aw.py --actor lead requirement route 1 instruction "Day crossing only" --source "request 1"
+python aw.py --actor lead goal seats "Check capacity" --parent route --source "plan 1"
+python aw.py --actor lead add "Check seats" --goal seats 1 --resource manifest
+python aw.py --actor lead add "Check departure" --goal route 1
+python aw.py --actor lead add "Combine" --goal route 1 --after 1 --after 2
+python aw.py --actor lead claim 1
+python aw.py --actor lead offer task 1 peer --claim CLAIM
+python aw.py --actor peer accept OFFER
+python aw.py --actor lead objective route
+python aw.py --actor lead scope goal route pause --proof "Recheck timetable"
+python aw.py --actor lead scope goal route resume --proof "Checked current timetable"
+python aw.py --actor lead revise route 1 "Plan morning ferry" --source "request 2"
+python aw.py --actor lead revise seats 1 "Morning seats" --source "plan 2"
+python aw.py --actor lead associate 1 seats 2
+```
+
+Use `goals` for the current tree and `objective NAME` for versions,
+requirements, task IDs and controls. `goal` and `requirement` support
+`--key`. Requirement kinds are instruction (user direction), policy,
+dependency (technical need), preference and suggestion (temporary proposal).
+Recording a requirement grants no authority. Recheck requirements at each
+revision. Stale associations block work. Reassociate each affected task to
+the new revision after checking it. Completed tasks need verification again.
+
+Use `scope task ID` or `scope goal NAME` with pause, resume or cancel and
+--proof. Resume changes only that scope. Cancellation is terminal. Affected
+claims expire, including downstream claims. Interrupted consequential work
+requires reconciliation. Scope actions are recorded locally. Operators
+must stop any external effects separately.
+
+Use `depend TASK PREREQUISITE` on an unclaimed open task to add an edge.
+Cycles fail transactionally. All prerequisites must be current. Use repeatable
+`--resource NAME` for shared local resources. Claims check all names in the
+same transaction. Claims, uncertain or submitted results and held consequential
+work reserve their names. Reconcile holds before resolving conflicts.
+
+Use `offer goal NAME ACTOR` or the task form above, then `offers` and
+`accept OFFER` as the recipient. Until acceptance the sender owns the work.
+Acceptance rotates a task claim without releasing resources. A newer offer
+replaces the pending one. Stop and restore expire offers. Goal transfers
+leave individual task owners unchanged. Actor names are cooperative labels.
+
 ## Retry a creation
 
 Choose a stable, unique key before the first attempt. Reuse it with exactly
@@ -243,14 +292,14 @@ python aw.py restore ../old-room/checkpoints/ID.sqlite3 ../recovered --sha256 TR
 
 For 0.1 rooms, stop all writers first and take a trusted standalone SQLite
 backup of work.sqlite3. Compute its SHA-256 independently. Never point restore
-at an active database. Restore accepts schemas 1 through 5, creates new guides and
+at an active database. Restore accepts schemas 1 through 6, creates new guides and
 copies the database into a paused room. It leaves the source alone. Custom
 guides and older snapshot files remain in the old room. Keep the original
 until you confirm the new copy. Check status, agents, open tasks, jobs and
 a known search result. Reconcile reservations with any work performed after
 the snapshot before starting. Avoid operating both copies concurrently.
 
-Schema 5 requires a new destination. Do not copy new modules over an old
+Schema 6 requires a new destination. Do not copy new modules over an old
 room. A restore from schemas 1 through 3 links full matching digests in old
 task evidence to every matching name and its earliest matching version.
 Check `task_review` for conservative matches and inspect tasks without

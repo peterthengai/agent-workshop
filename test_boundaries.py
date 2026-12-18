@@ -180,7 +180,7 @@ class Boundaries(unittest.TestCase):
         digest = engine.digest(old)
         target = self.base / "restored"
         receipt = self.call("restore", old, target, "--sha256", digest)
-        self.assertEqual(receipt["checkpoint"]["schema"], 5)
+        self.assertEqual(receipt["checkpoint"]["schema"], int(aw.VERSION.split(".")[1]))
         self.assertEqual(engine.digest(old), digest)
         self.assertEqual(self.call("status", root=target)["paused"], 1)
         self.assertEqual(self.call("job", "prior", root=target)["scope"], "current_notes")

@@ -15,8 +15,9 @@ import evidence
 import vault
 import lifecycle
 import recovery
+import objectives
 
-VERSION = "0.5.0"
+VERSION = "0.6.0"
 SOURCE = Path(__file__).resolve()
 DB = "work.sqlite3"
 SCHEMA = """
@@ -48,6 +49,7 @@ GUIDE = """# Shared local workspace
 Work one assigned task at a time. Use your own stable, distinct actor name.
 Run commands from this directory. Replace ACTOR with that name.
 
+    python aw.py --actor ACTOR goals
     python aw.py --actor ACTOR status
     python aw.py --actor ACTOR brief
     python aw.py --actor ACTOR catalog --kind skill
@@ -65,6 +67,8 @@ Run commands from this directory. Replace ACTOR with that name.
 Review brief and status before starting. Verify the source and its current
 version before relying on a bookmark. Use find for manual notes and recall
 for imported evidence. A listed skill or connector grants no permissions.
+Check objective revisions, controls, requirements and resources before claiming.
+Accept a transfer before acting. Suggestions carry no authority.
 Use stable --key values on creation. Keep the claim ID returned for this
 attempt and supply it on finish or release. Never borrow a later claim ID.
 Use --consequential on add for actions needing verification and acceptance.
@@ -103,14 +107,14 @@ def init(root):
     root.mkdir(mode=0o700, parents=False, exist_ok=False)
     (root / ".gitignore").write_text("*\n", encoding="utf-8")
     shutil.copyfile(SOURCE, root / "aw.py")
-    for module in ("engine.py", "evidence.py", "dispatch.py", "vault.py", "lifecycle.py", "recovery.py"):
+    for module in ("engine.py", "evidence.py", "dispatch.py", "vault.py", "lifecycle.py", "recovery.py", "objectives.py"):
         shutil.copyfile(SOURCE.with_name(module), root / module)
     (root / ".github").mkdir()
     for name in ("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", "PROMPT.md"):
         (root / name).write_text(GUIDE, encoding="utf-8")
     with closing(sqlite3.connect(root / DB)) as con:
         con.executescript(SCHEMA + engine.SCHEMA + evidence.SCHEMA + dispatch.SCHEMA + evidence.LINKS
-                          + lifecycle.SCHEMA + recovery.SCHEMA)
+                          + lifecycle.SCHEMA + recovery.SCHEMA + objectives.SCHEMA)
     return {"initialized": True, "version": VERSION}
 
 
@@ -120,16 +124,24 @@ def rows(db, sql, *args):
 
 def task_states(db, task=None):
     tasks = rows(db, """
-        SELECT t.id,t.title,t.dependency,t.owner,t.stage,t.held,t.consequential,
+        SELECT t.id,t.title,t.dependency,t.owner,t.stage,t.held,t.consequential,t.goal,t.revision,t.mode,
                group_concat(b.origin) AS blocked_by,
           CASE WHEN count(b.origin)>0 OR (d.id IS NOT NULL AND d.evidence IS NULL) THEN 'blocked'
                WHEN t.evidence IS NOT NULL THEN 'done'
-               WHEN t.owner IS NOT NULL THEN 'claimed' ELSE 'ready' END AS status
+               WHEN t.owner IS NOT NULL THEN 'claimed'
+               WHEN t.id IN (SELECT task FROM busy) THEN 'busy' ELSE 'ready' END AS status
         FROM tasks t LEFT JOIN tasks d ON d.id=t.dependency
         LEFT JOIN task_blocks b ON b.task=t.id
-          AND NOT (t.stage='reworking' AND t.claim IS NOT NULL AND b.origin=t.id)
+          AND NOT (t.stage='reworking' AND t.claim IS NOT NULL AND b.origin=t.id AND t.id NOT IN (SELECT id FROM suspended))
         WHERE (? IS NULL AND t.stage NOT IN ('done','accepted','cancelled')) OR t.id=?
         GROUP BY t.id ORDER BY t.id""", task, task)
+    by_id = {t["id"]: t for t in tasks}
+    for t in tasks:
+        t["needs"], t["resources"] = [], []
+    for table, col, key in (("needs", "prerequisite", "needs"), ("resources", "name", "resources")):
+        for tid, value in db.execute(f"SELECT task,{col} FROM {table} ORDER BY task,{col}"):
+            if tid in by_id:
+                by_id[tid][key].append(value)
     for row in tasks:
         origins = row["blocked_by"]
         row["blocked_by"] = sorted(map(int, origins.split(","))) if origins else []
@@ -144,6 +156,7 @@ def resume(db, actor):
     stale = rows(db, """SELECT task,name,sha,current_sha FROM source_history
                         WHERE latest AND superseded ORDER BY task,name""")
     return {"tasks": tasks, "inbox": inbox, "task_review": stale,
+            "goals": rows(db, "SELECT * FROM goal_state ORDER BY name"),
             "holds": rows(db, "SELECT * FROM holds WHERE resolution IS NULL ORDER BY rowid")}
 
 
@@ -166,9 +179,9 @@ def execute(db, a):
     if op == "resume":
         return resume(db, actor)
     if op == "add":
-        cur = db.execute("INSERT INTO tasks(title,dependency,consequential) VALUES(?,?,?)",
-                         (a.title, a.after, int(a.consequential)))
-        return {"task": cur.lastrowid}
+        return objectives.add_task(db, a)
+    if op in objectives.READS | objectives.WRITES:
+        return objectives.execute(db, a)
     if op in lifecycle.ACTIONS:
         return lifecycle.execute(db, a, engine.capacity, recovery.interrupt)
     if op == "reconcile":
@@ -179,6 +192,7 @@ def execute(db, a):
         result = rows(db, "SELECT * FROM tasks WHERE id=?", a.task)
         require(result, "Task not found")
         return {**result[0], **task_states(db, a.task)[0],
+                "controls": rows(db, "SELECT * FROM scope_log WHERE kind='task' AND item=?", str(a.task)),
                 "history": rows(db, "SELECT * FROM events WHERE task=? ORDER BY id", a.task),
                 "sources": rows(db, "SELECT * FROM source_history WHERE task=? ORDER BY id", a.task)}
     if op == "note":
@@ -237,7 +251,7 @@ def parser():
     cmd.add_parser("resume", help="List open tasks, holds and your unread handoffs")
     add = cmd.add_parser("add", help="Create a task")
     add.add_argument("title", type=content)
-    add.add_argument("--after", type=int, help="An existing prerequisite task ID")
+    add.add_argument("--after", type=int, action="append", default=[], help="An existing prerequisite task ID")
     for name in ("claim", "show", "release", "finish"):
         task = cmd.add_parser(name)
         task.add_argument("task", type=int)
@@ -264,6 +278,7 @@ def parser():
     evidence.commands(cmd, label, content)
     dispatch.commands(cmd, label, content)
     vault.commands(cmd)
+    objectives.commands(cmd, label, content)
     lifecycle.commands(cmd, label, content)
     recovery.commands(cmd, label)
     return p
@@ -287,14 +302,14 @@ def run(root, argv):
     with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=8)) as db:
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
-        require(db.execute("PRAGMA user_version").fetchone()[0] == 5,
-                "Expected schema 5. Restore a verified snapshot into a new directory to upgrade")
+        require(db.execute("PRAGMA user_version").fetchone()[0] == 6,
+                "Expected schema 6. Restore a verified snapshot into a new directory to upgrade")
         if a.command == "backup":
             return vault.backup(root, db, a.vault, engine)
         if a.command == "checkpoint":
             return engine.checkpoint(db, root)
         reads = {"holds", "show", "resume", "find", "sent", "agents", "jobs", "job", "status", "compare"}
-        if a.command in reads | evidence.READS | dispatch.READS:
+        if a.command in reads | objectives.READS | evidence.READS | dispatch.READS:
             db.execute("BEGIN")
             return execute(db, a)
         results = []

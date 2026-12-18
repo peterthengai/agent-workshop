@@ -39,6 +39,8 @@ def interrupt(db, task, actor, action, proof="", restore=False):
     if owner and not claim and stage == "open":
         # A pre-v5 claim must not count as a first assignment after recovery.
         lifecycle.event(db, task, owner, "claim", "legacy assignment")
+    db.execute("UPDATE transfers SET state='expired' WHERE kind='task' AND generation=? AND state='offered'",
+               (claim,))
     lifecycle.event(db, task, actor, action, proof, claim)
     if restore or strict:
         hold(db, "task", task, action)
@@ -48,6 +50,7 @@ def interrupt(db, task, actor, action, proof="", restore=False):
 
 
 def suspend(db, actor, restore=False):
+    db.execute("UPDATE transfers SET state='expired' WHERE state='offered'")
     reason = "restore" if restore else "stop"
     if restore:
         # A resolution prepared for another branch must not authorize this copy.
