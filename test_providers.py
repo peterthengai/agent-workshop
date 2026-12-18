@@ -176,7 +176,8 @@ class Providers(RoomCase):
 
     def test_storage_smoke(self):
         report = benchmark.measure(2, 1)
-        self.assertGreater(report["checkpoint_bytes"], report["database_bytes"])
+        self.assertGreater(report["checkpoint_bytes"], 0)
+        self.assertLess(report["checkpoint_bytes"], report["database_bytes"] * report["snapshot_count"])
         self.assertLessEqual(report["startup_json_bytes"], 4096)
 
     def test_failed_and_withdrawn_packets_never_verify(self):

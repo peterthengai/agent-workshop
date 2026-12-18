@@ -313,8 +313,35 @@ or automatically saved as a finding. The child process runs with your local perm
 
 ## Recover or upgrade
 
-Room writes checkpoint a full plaintext SQLite snapshot and JSON
-receipt in `checkpoints/`. Matching verified copies are reused. A retry can repair a missing or damaged snapshot. Monitor disk space. There is no automatic cleanup.
+Automatic writes store compressed, shared blocks in `checkpoints/history.sqlite`.
+Treat the room, history and vault as sensitive plaintext. An unchanged retry
+checks and repairs reusable blocks. A point shares the room's failure domain.
+Keep an independent verified vault. Reserve space for history, full backups
+and temporary copies. The mutation limit is 32 MiB of database pages. Split
+work well before that point to leave space for reconciliation and controls.
+The history and vault require separate monitoring.
+
+Run the following as a trusted operator after inspecting current state.
+Substitute exact point IDs and a fresh plan digest.
+
+```sh
+python aw.py --actor operator points
+python aw.py --actor operator protect ID
+python aw.py --actor operator retain --keep 30
+python aw.py --actor operator retain --keep 30 --apply PLAN_DIGEST
+python aw.py --actor operator rollback ID ../new-room
+```
+
+Only apply an independently authorized plan after checking the drop list.
+Retention verifies all kept points, then removes unprotected older entries
+and unused chunks in one transaction. The newest point always remains.
+Space becomes reusable by SQLite. No automatic pruning, unprotect operation,
+secure erasure or removal of standalone files or vault objects is provided.
+Rollback checks the point and builds a separate paused branch. Inspect
+`lineage` for branch IDs, parent, source digest or point and previous schema.
+Return to the original only after reconciling any later activity in both branches.
+
+Full checkpoints retain the standalone SQLite file and JSON receipt format.
 A snapshot failure after commit leaves the change in the live database.
 Inspect state before retrying. To take a fresh snapshot on demand, run
 `python aw.py --actor operator checkpoint` and retain its file name and
@@ -330,19 +357,30 @@ python aw.py restore ../old-room/checkpoints/ID.sqlite3 ../recovered --sha256 TR
 
 For 0.1 rooms, stop all writers first and take a trusted standalone SQLite
 backup of work.sqlite3. Compute its SHA-256 independently. Never point restore
-at an active database. Restore accepts schemas 1 through 9, creates new guides and
+at an active database. Restore accepts schemas 1 through 10, creates new guides and
 copies the database into a paused room. It leaves the source alone. Custom
 guides and older snapshot files remain in the old room. Keep the original
 until you confirm the new copy. Check status, agents, open tasks, jobs and
 a known search result. Reconcile reservations with any work performed after
 the snapshot before starting. Avoid operating both copies concurrently.
 
-Schema 9 requires a new destination. Do not copy new modules over an old
+Schema 10 requires a new destination. Do not copy new modules over an old
 room. A restore from schemas 1 through 3 links full matching digests in old
 task evidence to every matching name and its earliest matching version.
 Check `task_review` for conservative matches and inspect tasks without
 digests separately. To retain custom guides use [vault recovery](CONTINUITY.md#back-up-and-restore)
 and review the recovered instructions before resuming. Keep prior snapshots.
+
+Explicit checkpoints from schema 10 include the four guides. For older
+database-only files recover custom guides separately. Vault recovery and
+rollback compare the original template, saved text and current template.
+Known unchanged defaults upgrade. Unchanged templates keep local edits.
+Unknown originals and divergent edits require operator review. Inspect
+`guides --text` as inert data, compare the proposed files and merge in the
+new folder only. Run `resolve-guide PROMPT.md --sha256 INSTALLED --proof REASON`
+using the exact digest from `guides` after review. Repeat for each conflict.
+The prior bytes remain in the archive. Confirm all four files and run
+`doctor` before start. A pending review prevents start.
 
 ## Reconcile interrupted work
 
@@ -363,6 +401,12 @@ separately. Never assume that an old snapshot contains the latest outcome.
 ```json
 {"hold":"HOLD_ID","kind":"job","item":"check1","outcome":"cancelled","proof":"Original audit log entry 42 records cancellation"}
 ```
+
+For 1 to 200 reviewed records use `reconcile-many batch.json` with a JSON
+array of the same evidence objects in prerequisite order. Validation and
+resolution share one transaction. Include `--authorize-retry` only when
+approving every eligible confirmed non-execution in that batch. Omit uncertain
+items and leave them held. Inspect `holds` for both resolved and pending rows.
 
 Use `cancelled` to close an item or `completed` to record evidence of a
 prior execution. A reported job gets no invented result and cannot satisfy

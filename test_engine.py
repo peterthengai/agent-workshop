@@ -97,7 +97,7 @@ class ControlTest(unittest.TestCase):
         self.call("note", "museum", "--source", "fixture")
         self.call("register", "Check", "audit")
         self.call("queue", "audit1", "op", "audit")
-        self.assertEqual(len(list((self.root / "checkpoints").glob("*.json"))), 3)
+        self.assertEqual(len(self.call("points")), 3)
         receipt = self.call("checkpoint")
         snap = self.root / "checkpoints" / receipt["file"]
         new = self.base / "beta"

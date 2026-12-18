@@ -247,14 +247,14 @@ def execute(db, a):
         g = current(db, a.goal, getattr(a, "revision", None))
         if op == "objective":
             return {**dict(g), "versions": rows(db, "SELECT * FROM versions_goal WHERE goal=? ORDER BY revision", a.goal),
-                    "requirements": rows(db, "SELECT * FROM requirements WHERE goal=? ORDER BY id", a.goal),
+                    "requirements": rows(db, "SELECT * FROM guidance WHERE goal=? ORDER BY id", a.goal),
                     "tasks": rows(db, "SELECT id,revision,mode FROM tasks WHERE goal=?", a.goal),
                     "controls": rows(db, "SELECT * FROM scope_log WHERE kind='goal' AND item=?", a.goal)}
         require(g["mode"] != "cancelled" and g["owner"] == a.actor, "Expected current goal owner")
         if op == "requirement":
-            cur = db.execute("""INSERT INTO requirements(goal,revision,kind,body,source,actor)
-                                VALUES(?,?,?,?,?,?)""",
-                             (a.goal, a.revision, a.kind, a.body, a.source, a.actor))
+            cur = db.execute("""INSERT INTO requirements(goal,revision,kind,body,source,actor,topic,expires)
+                                VALUES(?,?,?,?,?,?,?,?)""",
+                             (a.goal, a.revision, a.kind, a.body, a.source, a.actor, a.topic, a.expires))
             return {"requirement": cur.lastrowid}
         if op == "associate":
             validity.control(db, a.task, a.actor)

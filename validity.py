@@ -118,11 +118,11 @@ def encode(data):
     return json.dumps(data, sort_keys=True, separators=(",", ":"))
 
 
-def seal(db, task, reason, actor, proof=""):
+def seal(db, task, reason, actor, proof="", expires=None):
     owner, text, claim = db.execute("SELECT owner,evidence,claim FROM tasks WHERE id=?", (task,)).fetchone()
     require(text and not claim, "Expected completed evidence")
     body = encode(dict(task=task, author=owner, evidence=text, actor=actor, reason=reason,
-                       proof=proof, basis=basis(db, task), nonce=uuid.uuid4().hex))
+                       proof=proof, expires=expires, basis=basis(db, task), nonce=uuid.uuid4().hex))
     sha = fingerprint(body.encode())
     db.execute("INSERT INTO submissions(digest,task,body) VALUES(?,?,?)", (sha, task, body))
     db.execute("UPDATE tasks SET submission=? WHERE id=?", (sha, task))
@@ -152,7 +152,10 @@ def revalidate(db, a):
     consume(db, a.task)
     cite(db, a.task, "", data["current_inputs"]["notes"])
     db.execute("UPDATE tasks SET stage='submitted',consequential=1 WHERE id=?", (a.task,))
-    sha = seal(db, a.task, "exception", a.actor, a.proof)
+    require(db.execute("SELECT ? IS NULL OR ?>date('now')", (a.expires, a.expires)).fetchone()[0],
+            "Use a future exception expiry")
+    db.execute("UPDATE tasks SET exception_until=? WHERE id=?", (a.expires, a.task))
+    sha = seal(db, a.task, "exception", a.actor, a.proof, a.expires)
     db.execute("""INSERT INTO events(task,actor,action,proof,submission)
                   VALUES(?,?,'revalidate',?,?)""", (a.task, a.actor, a.proof, sha))
     return {"task": a.task, "submission": sha, "stage": "submitted"}

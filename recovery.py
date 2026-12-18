@@ -118,10 +118,13 @@ def resolve_task(db, task, outcome, proof, actor):
 
 
 def reconcile(db, a):
+    return resolve(db, a, json.loads(evidence.read(a.record)))
+
+
+def resolve(db, a, record):
     row = db.execute("SELECT * FROM holds WHERE id=? AND resolution IS NULL",
                      (a.hold,)).fetchone()
     require(row, "No unresolved hold with this ID")
-    record = json.loads(evidence.read(a.record))
     require(isinstance(record, dict) and set(record) == {"hold", "kind", "item", "outcome", "proof"}
             and all(isinstance(v, str) and v.strip() for v in record.values())
             and (record["hold"], record["kind"], record["item"]) ==

@@ -55,6 +55,9 @@ class CommittedError(ValueError):
 def create(db, a, execute):
     # Fingerprint parsed values, including the exact bytes the importer will use.
     payload = vars(a).copy()
+    for field in ("topic", "expires", "scope"):
+        if payload.get(field) is None:
+            payload.pop(field, None)
     if a.command == "ingest":
         a.raw = evidence.read(a.path)
         payload["sha"] = evidence.fingerprint(a.raw)
@@ -123,7 +126,7 @@ def claim(db, t, a, capacity):
             "Task is not available for this claim")
     objectives.available(db, a.task)
     token = uuid.uuid4().hex
-    db.execute("""UPDATE tasks SET owner=?,claim=?,submission=NULL,evidence=NULL,completed=NULL,stage=?
+    db.execute("""UPDATE tasks SET owner=?,claim=?,exception_until=NULL,submission=NULL,evidence=NULL,completed=NULL,stage=?
                   WHERE id=?""", (a.actor, token, "reworking" if rework else "open", a.task))
     validity.consume(db, a.task)
     event(db, a.task, a.actor, "claim", claim=token)

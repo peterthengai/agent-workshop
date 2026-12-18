@@ -10,6 +10,9 @@
 !/contextual.py
 !/providers.py
 !/validity.py
+!/storage.py
+!/limits.py
+!/test_sustainability.py
 !/test_validity.py
 !/provider_io.py
 !/test_providers.py

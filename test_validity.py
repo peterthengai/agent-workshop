@@ -1,5 +1,7 @@
 """Adversarial ordering of independent fictional room operations."""
 import json
+import sqlite3
+from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -133,8 +135,11 @@ class Validity(RoomCase):
                 self.act(*create)
         for _ in range(4):
             self.assertEqual(self.act(*create)["task"], 1)
-        copies = list((self.room/"checkpoints").glob("*.sqlite3"))
-        self.assertEqual(len(copies), 1)
-        copies[0].write_bytes(b"synthetic damage")
+        self.assertEqual(len(self.act("points")), 1)
+        with closing(sqlite3.connect(self.room/"checkpoints"/"history.sqlite")) as db:
+            db.execute("UPDATE blobs SET body=x'01'")
+            db.commit()
         self.act(*create)
-        self.assertEqual(len(list((self.room/"checkpoints").glob("*.sqlite3"))), 2)
+        points = self.act("points")
+        self.assertEqual(len(points), 1)
+        self.act("protect", points[0]["id"])

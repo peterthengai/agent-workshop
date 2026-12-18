@@ -4,6 +4,7 @@ from pathlib import Path
 import time
 
 import evidence
+import contextual
 
 SCHEMA = """
 CREATE TABLE deliveries(
@@ -63,6 +64,12 @@ def execute(db, a, state, resume, verify):
     if op == "timers":
         return [dict(r) for r in db.execute("SELECT * FROM timers ORDER BY name")]
     if op == "brief":
+        # Avoid expanding every dependency origin or copying a large inbox.
+        if sum(db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in
+               ("tasks", "needs", "goals", "messages", "documents", "holds", "bookmarks",
+                "jobs", "deliveries", "resources")) > 128:
+            a.full, a.budget, a.query = False, 16384, None
+            return {"compact": True, "policy": policy, "startup": contextual.startup(db, a)}
         pins = evidence.context(db)
         return {**resume(db, who), "policy": policy,
                 "current": [p for p in pins if not p["stale"]],

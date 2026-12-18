@@ -1,5 +1,7 @@
 """Snapshot-consistent startup, knowledge changes and reviewed learning."""
 import json
+from itertools import islice
+import sqlite3
 
 import evidence
 from evidence import require
@@ -55,10 +57,10 @@ READS = {"startup", "changes", "insights", "detail"}
 WRITES = {"insight", "reconsider", "promote"}
 DETAIL = {
     "document": "SELECT id,name,kind,author,sha,created FROM current_docs WHERE name=?",
-    "insight": "SELECT * FROM knowledge WHERE id=?",
+    "insight": "SELECT * FROM scoped WHERE id=?",
     "note": """SELECT n.*,next.id AS replaced_by FROM notes n
                LEFT JOIN notes next ON next.supersedes=n.id WHERE n.id=?""",
-    "requirement": "SELECT * FROM requirements WHERE id=?",
+    "requirement": "SELECT * FROM guidance WHERE id=?",
     "passage": """SELECT p.*,d.name,d.sha FROM passages p
                   JOIN documents d ON p.doc=d.id WHERE p.id=?""",
 }
@@ -102,6 +104,13 @@ def detail(db, kind, item, complete=True):
     return row
 
 
+def preview(db, kind, item):
+    record = detail(db, kind, item, False)
+    if len(encode(record)) > 2048:
+        return {"truncated": True, "detail": [kind, item]}
+    return record
+
+
 def changes(db, a):
     require(1 <= a.limit <= 500, "Use a page of 1 to 500 changes")
     seq = 0
@@ -114,7 +123,7 @@ def changes(db, a):
     page = page[:a.limit]
     unique = dict.fromkeys((r["kind"], r["item"]) for r in page)
     return {"cursor": page[-1]["cursor"] if page else a.after, "more": more,
-            "items": [{"kind": k, "item": i, "record": detail(db, k, i, False)} for k, i in unique]}
+            "items": [{"kind": k, "item": i, "record": preview(db, k, i)} for k, i in unique]}
 
 
 def encode(result):
@@ -124,13 +133,16 @@ def encode(result):
 def required(db, actor):
     yield {"policy": dict(db.execute("SELECT * FROM policy").fetchone())}
     for kind, sql, args in (
-        ("requirement", """SELECT * FROM requirements WHERE kind IN
-            ('instruction','policy','dependency') ORDER BY id""", ()),
+        ("guide_review", "SELECT name FROM guide_archive WHERE chosen IS NULL", ()),
+        ("requirement", """SELECT * FROM guidance WHERE
+            (kind IN ('instruction','policy','dependency') OR applicability IN ('expired','conflict'))
+            ORDER BY id""", ()),
+        ("obsolete", "SELECT DISTINCT task FROM obsolete ORDER BY task", ()),
         ("goal", "SELECT name,revision,mode FROM goal_state WHERE blocked ORDER BY name", ()),
         ("hold", "SELECT id,kind,item FROM holds WHERE resolution IS NULL ORDER BY rowid", ()),
         ("task", """SELECT id,title,stage,mode,held,owner FROM tasks WHERE mode!='active'
             OR stage NOT IN ('done','open','accepted') OR claim IS NOT NULL
-            OR id IN (SELECT task FROM task_blocks) ORDER BY id""", ()),
+            ORDER BY id""", ()),
         ("source", """SELECT task,name,sha,current_sha FROM source_history
             WHERE latest AND superseded ORDER BY task,name""", ()),
         ("request", """SELECT sender,request,route FROM deliveries WHERE finished IS NULL
@@ -144,66 +156,109 @@ def required(db, actor):
         ("unread", """SELECT sender,request FROM messages m WHERE recipient=? AND acknowledged IS NULL
             AND NOT EXISTS (SELECT 1 FROM deliveries d WHERE d.sender=m.sender AND d.request=m.request
                             AND disposition IS NOT NULL) ORDER BY rowid""", (actor,)),
-        ("reconsider", """SELECT id,kind,name,sha,current_sha FROM knowledge WHERE replaced_by IS NULL
-            AND (stale OR (kind='lesson' AND outcome IS NULL)) ORDER BY id""", ()),
+        ("reconsider", """SELECT id,kind,name,sha,current_sha,applicability FROM scoped WHERE replaced_by IS NULL
+            AND (applicability IN ('inactive','expired') OR stale OR (kind='lesson' AND outcome IS NULL)) ORDER BY id""", ()),
     ):
         for row in db.execute(sql, args):
             yield {kind: dict(row)}
+    waiting = db.execute("""SELECT count(*) FROM tasks t WHERE stage='open' AND claim IS NULL
+        AND EXISTS(SELECT 1 FROM needs n JOIN tasks p ON n.prerequisite=p.id
+                   WHERE n.task=t.id AND p.stage NOT IN ('done','accepted'))""").fetchone()[0]
+    if waiting:
+        yield {"waiting_on_prerequisites": waiting}
     for pin in evidence.context(db):
         if pin["stale"]:
             yield {"stale_pin": pin["name"]}
 
 
-def relevant(db, query):
-    """Only current content. Group exact text matches with all their locators."""
+def relevant(db, query, full=False):
+    """Only current content. Group exact text matches and bound the ordinary read."""
     terms = evidence.search_terms(query) if query else []
     def match(text):
         return all(w.casefold() in text.casefold() for w in terms)
 
     grouped = {}
+    limit = -1 if full else 1025
+    scanned = 0
+    truncated = {}
+
+    def candidates(rows):
+        nonlocal scanned
+        for row in rows:
+            scanned += 1
+            if not full and scanned > 1024:
+                break
+            yield row
 
     def include(body, locator):
-        grouped.setdefault(body, []).append(locator)
+        refs = grouped.setdefault(body, [])
+        if full or len(refs) < 3:
+            refs.append(locator)
+        else:
+            truncated[body] = truncated.get(body, 0) + 1
 
-    for r in db.execute("""SELECT id,kind,body FROM knowledge WHERE NOT stale
-            AND replaced_by IS NULL AND (kind!='lesson' OR outcome='approve') ORDER BY id DESC"""):
+    for r in candidates(db.execute("""SELECT id,kind,body FROM scoped WHERE applicability IN ('room','current') AND NOT stale
+            AND replaced_by IS NULL AND (kind!='lesson' OR outcome='approve') ORDER BY id DESC""")):
         if match(r["body"]):
             include(r["body"], [r["kind"], r["id"]])
-    for r in db.execute("SELECT name,revision,body FROM goal_state WHERE NOT blocked ORDER BY name"):
+    for r in candidates(db.execute("SELECT name,revision,body FROM goal_state WHERE NOT blocked ORDER BY name")):
         if match(r["body"]):
             include(r["body"], ["goal", r["name"], r["revision"]])
-    for r in db.execute("""SELECT r.id,r.kind,r.body FROM requirements r JOIN goal_state g
+    for r in candidates(db.execute("""SELECT r.id,r.kind,r.body FROM guidance r JOIN goal_state g
             ON g.name=r.goal AND g.revision=r.revision WHERE NOT g.blocked
-            AND r.kind IN ('preference','suggestion') ORDER BY r.id"""):
+            AND r.applicability='current' AND r.kind IN ('preference','suggestion') ORDER BY r.id""")):
         if match(r["body"]):
             include(r["body"], [r["kind"], r["id"]])
     if terms:
-        for r in evidence.search(db, query, limit=-1):
+        for r in candidates(evidence.search(db, query, limit=limit)):
             include(r["body"], ["passage", r["passage"], r["kind"]])
         fts = " AND ".join('"' + w + '"' for w in terms)
-        for r in db.execute("""SELECT n.id,n.body FROM lookup JOIN notes n ON n.id=lookup.rowid
+        for r in candidates(db.execute("""SELECT n.id,n.body FROM lookup JOIN notes n ON n.id=lookup.rowid
                 WHERE lookup MATCH ? AND NOT EXISTS(SELECT 1 FROM notes x WHERE x.supersedes=n.id)
-                ORDER BY rank,n.id DESC""", (fts,)):
+                ORDER BY rank,n.id DESC""", (fts,))):
             include(r["body"], ["note", r["id"]])
     else:
-        for p in evidence.context(db):
+        for p in candidates(evidence.context(db)):
             if not p["stale"]:
                 include(p["excerpt"], ["passage", p["passage"], p["purpose"]])
-    for r in db.execute("""SELECT id,title FROM tasks WHERE stage='open' AND claim IS NULL
-            AND id NOT IN (SELECT task FROM task_blocks) ORDER BY id"""):
+    for r in candidates(db.execute("""SELECT id,title FROM tasks WHERE stage='open' AND claim IS NULL
+            AND id NOT IN (SELECT task FROM task_blocks) ORDER BY id""")):
         if match(r["title"]):
             include(r["title"], ["task", r["id"]])
-    return [{"body": k, "refs": refs} for k, refs in grouped.items()]
+    return [dict(body=k, refs=refs, **({"more_refs": truncated[k]} if k in truncated else {}))
+            for k, refs in grouped.items()], scanned > 1024 and not full
 
 
 def startup(db, a):
     require(a.budget >= 128, "Budget must allow 128 units for the overflow report")
-    mandatory = list(required(db, a.actor))
-    optional = relevant(db, a.query)
+    if a.full:
+        return assemble(a, list(required(db, a.actor)), *relevant(db, a.query, True))
+    # Cap SQLite VM work as well as returned bytes. Never hide a failed read.
+    ticks = iter(range(2000))
+    db.set_progress_handler(lambda: next(ticks, None) is None, 10000)
+    try:
+        mandatory = list(islice(required(db, a.actor), 513))
+        if len(mandatory) > 512:
+            return assemble(a, mandatory, [], True)
+        return assemble(a, mandatory, *relevant(db, a.query))
+    except sqlite3.OperationalError as err:
+        if str(err) != "interrupted":
+            raise
+        return {"untrusted": True, "overflow": True, "missing": 1, "omitted": 0,
+                "required": [], "selected": [], "capped": True}
+    finally:
+        db.set_progress_handler(None, 0)
+
+
+def assemble(a, mandatory, optional, capped):
     result = {"untrusted": True, "overflow": False, "missing": len(mandatory),
               "omitted": len(optional), "required": [], "selected": []}
     # Compact ASCII JSON bytes give a conservative token estimate. Reserve two
     # bytes for the newline. Metadata only shrinks as counts decrease.
+    if capped:
+        result["capped"] = True
+        if len(mandatory) > 512:
+            mandatory = mandatory[:512]
     remaining = a.budget - len(encode(result)) - 2
     for key, count, data in (("required", "missing", mandatory), ("selected", "omitted", optional)):
         if key == "selected" and result["missing"]:
@@ -214,7 +269,7 @@ def startup(db, a):
                 remaining -= cost
                 result[key].append(item)
                 result[count] -= 1
-    result["overflow"] = bool(result["missing"] or result["omitted"])
+    result["overflow"] = bool(capped or result["missing"] or result["omitted"])
     return result
 
 
@@ -226,19 +281,29 @@ def execute(db, a):
     if a.command == "detail":
         return detail(db, a.kind, a.item)
     if a.command == "insights":
-        return rows(db, "SELECT * FROM knowledge WHERE ? OR replaced_by IS NULL ORDER BY id", a.history)
+        return rows(db, "SELECT * FROM scoped WHERE ? OR replaced_by IS NULL ORDER BY id", a.history)
     if a.command != "insight":
         old = detail(db, "insight", a.id, False)
         require(not old["replaced_by"], "Reconsider the latest version")
         if a.command == "promote":
             require(old["kind"] == "lesson" and not old["stale"] and not old["outcome"]
+                    and old["applicability"] in ("current", "room")
                     and old["actor"] != a.actor, "Need an independent review of a current pending lesson")
             db.execute("INSERT INTO lesson_reviews(insight,actor,outcome,proof) VALUES(?,?,?,?)",
                        (a.id, a.actor, a.outcome, a.proof))
             return {"lesson": a.id, "outcome": a.outcome}
     doc = evidence.current_version(db, *a.document)
     kind = a.kind if a.command == "insight" else old["kind"]
-    cur = db.execute("""INSERT INTO insights(kind,body,doc,actor,previous,proof)
-                        VALUES(?,?,?,?,?,?)""", (kind, a.body, doc, a.actor, getattr(a, "id", None),
-                                                 getattr(a, "proof", None)))
+    scope, rev, expires = None, None, a.expires
+    if a.command == "reconsider":
+        scope, rev = old["scope_goal"], old["scope_rev"]
+        expires = expires or old["expires"]
+    if a.scope:
+        scope, rev = a.scope[0], int(a.scope[1])
+    if scope is not None:
+        require(db.execute("SELECT 1 FROM goal_state WHERE name=? AND revision=? AND NOT blocked",
+                           (scope, rev)).fetchone(), "Expected current active goal")
+    cur = db.execute("""INSERT INTO insights(kind,body,doc,actor,previous,proof,scope_goal,scope_rev,expires)
+                        VALUES(?,?,?,?,?,?,?,?,?)""", (kind, a.body, doc, a.actor, getattr(a, "id", None),
+                                                 getattr(a, "proof", None), scope, rev, expires))
     return {"insight": cur.lastrowid}

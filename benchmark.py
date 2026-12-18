@@ -46,7 +46,7 @@ def measure(count, repeats=7):
         files = list((room / "checkpoints").iterdir())
         return {"passages": passages, "tasks": count, "notes": count,
                 "database_bytes": (room / aw.DB).stat().st_size,
-                "snapshot_count": sum(p.suffix == ".sqlite3" for p in files),
+                "snapshot_count": len(aw.run(room, ["--actor", "fixture", "points"])),
                 "checkpoint_bytes": sum(p.stat().st_size for p in files),
                 "startup_json_bytes": len(contextual.encode(report)),
                 "omitted_groups": report["omitted"], "missing_required": report["missing"],

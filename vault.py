@@ -54,7 +54,7 @@ def backup(root, db, vault, engine):
     require(not directory.is_relative_to(root) and not root.is_relative_to(directory),
             "Use a dedicated external vault")
     directory.mkdir(mode=0o700, exist_ok=True)
-    snap = engine.checkpoint(db, root)
+    snap = engine.checkpoint(db, root, full=True)
     entries = {}
     added = 0
     for name in (*GUIDES, "work.sqlite3"):
@@ -102,11 +102,7 @@ def recover(a, engine, init, filename):
         dest = path / "trial" if a.command == "verify-backup" else a.destination.resolve()
         require(not dest.is_relative_to(directory), "Do not restore inside a vault")
         result = engine.restore(SimpleNamespace(snapshot=src, destination=dest, actor=a.actor,
+                                                guides={g: buffers[g] for g in GUIDES},
                                                 sha256=entries[filename]["sha"]), init, filename)
-        for name in GUIDES:
-            target = dest / name
-            require(target.resolve().is_relative_to(dest) and not target.is_symlink(), "Unsafe guide")
-            target.write_bytes(buffers[name])
-            require(checked(target) == buffers[name], "Guide mismatch")
     return {"verified": a.sha256, "files": len(entries), "trial": a.command == "verify-backup",
             "database": result}

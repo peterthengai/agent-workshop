@@ -4,10 +4,10 @@
 
 One folder represents one installation. A new installation starts with no
 tasks, notes or messages. The initializer refuses existing paths and paths
-inside Git worktrees. It copies eleven Python files and generates instruction files
+inside Git worktrees. It copies runtime Python files and generates instruction files
 from a common template. Updating the source checkout leaves existing copies
 unchanged. Use the new checkout's restore command
-to migrate a closed schema 1 through 8 snapshot to a separate schema 9 room. Review
+to migrate a closed schema 1 through 10 snapshot to a separate schema 10 room. Review
 custom guidance separately. There is no automatic updater.
 
 The CLI locates work.sqlite3 beside its own script. Operational commands refuse
@@ -70,7 +70,11 @@ cannot roll back earlier completed jobs if the next operation fails.
 
 Stop and start each increment a generation counter. An active reviewer checks
 both the counter and the pause flag so even a brief stop invalidates the run.
-A database checkpoint follows each committed mutation. Another writer may
+Each committed mutation records a compressed recovery point. The foreground
+path hashes an image of at most 32 MiB and checks shared 16 KiB blocks before
+reuse. Cost still grows with database size. Expensive relational and full-text
+checks run during doctor, full checkpoint and restore. The incremental tier
+can preserve logical corruption, so keep verified standalone backups. Another writer may
 commit before the snapshot, so the snapshot can include additional changes.
 Recovery verifies SQLite, foreign keys, full-text index consistency and the
 expected checksum. See [operations](OPERATIONS.md) for failure handling.

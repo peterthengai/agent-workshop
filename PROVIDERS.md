@@ -8,7 +8,7 @@ the destination, evidence, permission and actual host independently.
 
 ## Adapter discovery
 
-Run `python aw.py --actor owner providers` from a schema 8 room. The
+Run `python aw.py --actor owner providers` from a current room. The
 response has protocol `aw.provider/1`, authorized false and adapters with
 name, capabilities and an optional guide. Discovery lists supported
 contracts. It does not inspect host availability. Use a distinct trusted

@@ -33,7 +33,9 @@ One unit reserves one compact ASCII JSON byte, including two bytes for the
 line ending. This conservative token estimate works for common byte-based
 tokenizers. It excludes host prompts, wrappers and tool overhead. Reserve
 those separately and verify the actual provider limit. The minimum is 128.
-The ordinary brief command retains its unbounded compatibility format.
+Small rooms retain the original brief format. Above 128 combined rows of
+work, dependencies, inbox, guides and associated records, brief returns
+`compact`, policy and a 16384-unit startup instead. Use explicit detail commands.
 
 `missing` counts omitted mandatory records and `omitted` counts skipped
 optional groups. `overflow` flags either case. **Stop if missing is nonzero.**
@@ -41,7 +43,18 @@ Inspect startup --full with the same query outside a constrained prompt.
 Missing mandatory records suppress all optional selections. Goals, candidate
 work, reviewed lessons, decisions, assumptions and preferences are contextual.
 Policy, user instructions and technical dependencies stay visible even for
-older goal revisions. Resolve conflicts with the operator. None grant authority.
+older goal revisions, labeled retired. Resolve conflicts with the operator.
+None grant authority. Use `requirement ... --topic route` for exact conflict
+groups by goal revision and topic. Different active text in one group requires
+review. Record a new goal revision and current requirements to supersede it.
+Pass `--scope GOAL REVISION` to insight or reconsider for goal-specific
+knowledge. Pause, cancellation or revision removes it from selection.
+Reconsideration retains the prior scope unless explicitly changed.
+Requirements, insights, reconsideration and revalidation accept `--expires YYYY-MM-DD`
+(exclusive UTC). Expired and conflicting rules remain visible for review.
+Expired lessons leave selection. Expired exceptions block dependents until
+fresh review. Recheck startup on date changes and scope changes, even without
+a change-feed event.
 
 Queries use current imports including skills and workflows, current manual
 notes and matching curated context. Without a query the selection uses
@@ -51,7 +64,14 @@ or requirement. For preference and suggestion references use detail requirement.
 Use objective for a goal, show for a task, job for a worker result and
 deliveries, holds, offers, status and resume for the corresponding live state.
 Source IDs identify versions even if a subsequent command sees a newer room.
-A budget bounds the response, not database work or memory for broad matches.
+Startup scans up to 512 required records and 1024 optional candidates with
+a SQLite progress guard at roughly 20 million VM instructions. Routine waits
+share a count. Three locators per identical body are shown plus `more_refs`.
+When `capped` is true counts are lower bounds. Stop for missing mandatory
+context, including the interrupted-query sentinel of one. Use `--full` to
+inspect the exhaustive uncapped view with all locators. Explicit drill-down
+may be expensive. Changes returns at most 500 entries and substitutes a
+`truncated` detail reference for records over 2048 encoded bytes.
 
 The change feed covers documents, notes, insights and requirements. It is
 an incremental refresh of current state, not a historical event transcript.
@@ -234,7 +254,7 @@ python aw.py recover ../private-vault TRUSTED_MANIFEST_SHA ../new-room
 ```
 
 Verification performs an isolated trial restore. Recovery verifies each
-object and rebuilds a paused room with the database and four saved guides.
+object and rebuilds a paused room with the database and four guides subject to template conflict review.
 Read the [reconciliation procedure](OPERATIONS.md#reconcile-interrupted-work)
 before starting. Older guides may omit claim IDs and explicit review outcomes.
 Inspect guides before opening the recovered room in any client. The database

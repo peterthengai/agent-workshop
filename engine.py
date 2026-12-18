@@ -13,6 +13,8 @@ import objectives
 import contextual
 import providers
 import validity
+import storage
+import limits
 from contextlib import closing
 from pathlib import Path
 
@@ -176,6 +178,9 @@ def control(db, a, search):
               and a.slots >= s["occupied"], "Cannot reduce limits below committed usage")
         db.execute("UPDATE policy SET tokens=?,micros=?,slots=?", (a.tokens, a.micros, a.slots))
         return state(db)
+    if op == "start":
+        check(not db.execute("SELECT 1 FROM guide_archive WHERE chosen IS NULL").fetchone(),
+              "Review conflicting guides before restart")
     if op in ("stop", "start"):
         db.execute("UPDATE policy SET epoch=epoch+1, paused=?", (int(op == "stop"),))
         if op == "stop":
@@ -297,7 +302,9 @@ def digest(path):
     return h.hexdigest()
 
 
-def checkpoint(db, root):
+def checkpoint(db, root, full=False):
+    if not full:
+        return storage.save(db, root)
     folder = root / "checkpoints"
     folder.mkdir(mode=0o700, exist_ok=True)
     check(folder.resolve().parent == root and not folder.is_symlink(), "Unsafe checkpoint path")
@@ -305,6 +312,9 @@ def checkpoint(db, root):
     temp = folder / (key + ".partial")
     with closing(sqlite3.connect(temp)) as copy:
         db.backup(copy)
+        copy.execute("DELETE FROM embedded")
+        copy.executemany("INSERT INTO embedded VALUES(?,?)", storage.guides(root).items())
+        copy.commit()
         verify(copy)
         copy.rollback()
         version = copy.execute("PRAGMA user_version").fetchone()[0]
@@ -336,7 +346,7 @@ def restore(a, init, filename):
     check(digest(src) == a.sha256, "Snapshot checksum mismatch")
     with closing(sqlite3.connect(src.as_uri() + "?immutable=1", uri=True)) as original:
         version = original.execute("PRAGMA user_version").fetchone()[0]
-        check(version in (1, 2, 3, 4, 5, 6, 7, 8, 9), "Unsupported snapshot")
+        check(version in (1, 2, 3, 4, 5, 6, 7, 8, 9, 10), "Unsupported snapshot")
         with closing(sqlite3.connect(":memory:")) as tmp:
             original.backup(tmp)
             verify(tmp)
@@ -358,6 +368,8 @@ def restore(a, init, filename):
                 tmp.executescript(providers.SCHEMA)
             if version < 9:
                 validity.migrate(tmp, getattr(a, "actor", None) or "operator")
+            if version < 10:
+                tmp.executescript(storage.SCHEMA + limits.SCHEMA)
             providers.expire(tmp, "restore")
             recovery.suspend(tmp, "restore", restore=True)
             tmp.execute("UPDATE timers SET enabled=0")
@@ -369,10 +381,12 @@ def restore(a, init, filename):
             check(digest(src) == a.sha256, "Source changed during verification")
             dest = a.destination.resolve()
             init(dest)
+            storage.transition(tmp, dest, a, version)
+            tmp.commit()
             with closing(sqlite3.connect(dest / filename)) as db:
                 tmp.backup(db)
                 verify(db)
                 db.rollback()
-                receipt = checkpoint(db, dest)
+                receipt = checkpoint(db, dest, full=True)
     return {"restored_from": a.sha256, "previous_schema": version,
             "paused": True, "checkpoint": receipt}
