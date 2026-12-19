@@ -14,6 +14,7 @@ import contextual
 import providers
 import validity
 import storage
+import harness
 import limits
 import contracts
 from contextlib import closing
@@ -291,6 +292,8 @@ def verify(db):
         objectives.verify(db)
     if version >= 8:
         providers.verify(db)
+    if version >= 11:
+        harness.verify(db)
     if version >= 9:
         validity.verify(db)
         for raw, request, name, digest, run in db.execute("""
@@ -381,6 +384,8 @@ def restore(a, init, filename):
             providers.expire(tmp, "restore")
             recovery.suspend(tmp, "restore", restore=True)
             tmp.execute("UPDATE timers SET enabled=0")
+            if harness.installed(tmp):
+                tmp.execute("UPDATE sessions SET closed=CURRENT_TIMESTAMP WHERE closed IS NULL")
             # A recovered queue must never start running on its own.
             tmp.execute("UPDATE policy SET paused=1, epoch=epoch+1")
             tmp.commit()

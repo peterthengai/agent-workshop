@@ -48,3 +48,9 @@
 !/adoption.py
 !/test_adoption.py
 !/scale_check.py
+!/harness.py
+!/workfiles.py
+!/budgets.py
+!/dashboard.py
+!/test_harness.py
+!/HARNESS.md

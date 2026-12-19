@@ -23,9 +23,10 @@ import storage
 import limits
 import contracts
 import adoption
+import harness
 from functools import lru_cache
 
-VERSION = "0.15.0"
+VERSION = "0.20.0"
 SOURCE = Path(__file__).resolve()
 DB = "work.sqlite3"
 SCHEMA = """
@@ -119,7 +120,8 @@ def init(root):
     root.mkdir(mode=0o700, parents=False, exist_ok=False)
     (root / ".gitignore").write_text("*\n", encoding="utf-8")
     shutil.copyfile(SOURCE, root / "aw.py")
-    for module in ("engine.py", "evidence.py", "dispatch.py", "vault.py", "lifecycle.py", "recovery.py", "objectives.py", "contextual.py", "providers.py", "validity.py", "storage.py", "limits.py", "contracts.py", "adoption.py"):
+    for module in ("engine.py", "evidence.py", "dispatch.py", "vault.py", "lifecycle.py", "recovery.py", "objectives.py", "contextual.py", "providers.py", "validity.py", "storage.py", "limits.py", "contracts.py", "adoption.py",
+                   "harness.py", "budgets.py", "workfiles.py", "dashboard.py"):
         shutil.copyfile(SOURCE.with_name(module), root / module)
     (root / ".github").mkdir()
     for name in ("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", "PROMPT.md"):
@@ -191,6 +193,8 @@ def search(db, text, history):
 def execute(db, a):
     actor = a.actor
     op = a.command
+    if op in harness.READS | harness.WRITES:
+        return harness.execute(db, a)
     if op in adoption.READS or op == "refresh":
         return adoption.execute(db, a)
     if op == "explain":
@@ -317,6 +321,7 @@ def parser():
     storage.commands(cmd, label, content)
     limits.commands(cmd, label)
     adoption.commands(cmd, content)
+    harness.commands(cmd, label, content)
     cmd.add_parser("recovery-status", help="Verify incremental coverage of the observed image")
     cmd.add_parser("repair-point", help="Verify the room and save a recovery point without replaying work")
     return p
@@ -363,7 +368,7 @@ def execute_parsed(root, a):
         if a.command in ("guides","lineage"):
             return storage.guide_action(db, root, a)
         reads = {"explain", "holds", "show", "resume", "find", "sent", "agents", "jobs", "job", "status", "compare"}
-        if a.command in reads | adoption.READS | providers.READS | contextual.READS | objectives.READS | evidence.READS | dispatch.READS:
+        if a.command in reads | harness.READS | adoption.READS | providers.READS | contextual.READS | objectives.READS | evidence.READS | dispatch.READS:
             db.execute("BEGIN")
             return execute(db, a)
         results = []
@@ -373,6 +378,7 @@ def execute_parsed(root, a):
         for _ in range(a.limit if a.command == "work" else 1):
             with db:
                 db.execute("BEGIN IMMEDIATE")
+                harness.before(db, a)
                 if a.command == "resolve-guide":
                     result = storage.guide_action(db, root, a)
                 else:
@@ -381,6 +387,7 @@ def execute_parsed(root, a):
                                   "revise", "associate", "reconcile", "reconcile-many", "finish", "claim"}:
                     validity.invalidate(db, a.actor)
                 providers.expire(db, "stop" if a.command == "stop" else None)
+                harness.after(db, a, result)
                 storage.capacity(db)
             if result is None:
                 break
@@ -447,7 +454,9 @@ if __name__ == "__main__":
         sys.exit(code)
     try:
         output = run(SOURCE.parent, sys.argv[1:])
-        if isinstance(output, dict) and "untrusted" in output:
+        if isinstance(output, str):
+            print(output)
+        elif isinstance(output, dict) and "untrusted" in output:
             print(contextual.encode(output))
         else:
             print(json.dumps(output, ensure_ascii=True, indent=2))
