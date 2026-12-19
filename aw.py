@@ -22,9 +22,10 @@ import validity
 import storage
 import limits
 import contracts
+import adoption
 from functools import lru_cache
 
-VERSION = "0.11.0"
+VERSION = "0.15.0"
 SOURCE = Path(__file__).resolve()
 DB = "work.sqlite3"
 SCHEMA = """
@@ -118,7 +119,7 @@ def init(root):
     root.mkdir(mode=0o700, parents=False, exist_ok=False)
     (root / ".gitignore").write_text("*\n", encoding="utf-8")
     shutil.copyfile(SOURCE, root / "aw.py")
-    for module in ("engine.py", "evidence.py", "dispatch.py", "vault.py", "lifecycle.py", "recovery.py", "objectives.py", "contextual.py", "providers.py", "validity.py", "storage.py", "limits.py", "contracts.py"):
+    for module in ("engine.py", "evidence.py", "dispatch.py", "vault.py", "lifecycle.py", "recovery.py", "objectives.py", "contextual.py", "providers.py", "validity.py", "storage.py", "limits.py", "contracts.py", "adoption.py"):
         shutil.copyfile(SOURCE.with_name(module), root / module)
     (root / ".github").mkdir()
     for name in ("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", "PROMPT.md"):
@@ -190,6 +191,8 @@ def search(db, text, history):
 def execute(db, a):
     actor = a.actor
     op = a.command
+    if op in adoption.READS or op == "refresh":
+        return adoption.execute(db, a)
     if op == "explain":
         return contracts.explain(db, a.task)
     if op == "resume":
@@ -313,6 +316,9 @@ def parser():
     validity.commands(cmd, content)
     storage.commands(cmd, label, content)
     limits.commands(cmd, label)
+    adoption.commands(cmd, content)
+    cmd.add_parser("recovery-status", help="Verify incremental coverage of the observed image")
+    cmd.add_parser("repair-point", help="Verify the room and save a recovery point without replaying work")
     return p
 
 
@@ -343,6 +349,13 @@ def execute_parsed(root, a):
         db.execute("PRAGMA foreign_keys=ON")
         require(db.execute("PRAGMA user_version").fetchone()[0] == 11,
                 "Expected schema 11. Restore a verified snapshot into a new directory to upgrade")
+        if a.command in ("recovery-status", "repair-point"):
+            if a.command == "repair-point":
+                db.execute("BEGIN IMMEDIATE")
+                engine.verify(db)
+                db.rollback()
+                storage.save(db, root)
+            return storage.coverage(db, root)
         if a.command == "backup":
             return vault.backup(root, db, a.vault, engine)
         if a.command == "checkpoint":
@@ -350,7 +363,7 @@ def execute_parsed(root, a):
         if a.command in ("guides","lineage"):
             return storage.guide_action(db, root, a)
         reads = {"explain", "holds", "show", "resume", "find", "sent", "agents", "jobs", "job", "status", "compare"}
-        if a.command in reads | providers.READS | contextual.READS | objectives.READS | evidence.READS | dispatch.READS:
+        if a.command in reads | adoption.READS | providers.READS | contextual.READS | objectives.READS | evidence.READS | dispatch.READS:
             db.execute("BEGIN")
             return execute(db, a)
         results = []
@@ -364,7 +377,7 @@ def execute_parsed(root, a):
                     result = storage.guide_action(db, root, a)
                 else:
                     result = lifecycle.create(db, a, execute) if key else execute(db, a)
-                if a.command in {"ingest", "note", "verify", "review", "revalidate", "scope",
+                if a.command in {"refresh", "ingest", "note", "verify", "review", "revalidate", "scope",
                                   "revise", "associate", "reconcile", "reconcile-many", "finish", "claim"}:
                     validity.invalidate(db, a.actor)
                 providers.expire(db, "stop" if a.command == "stop" else None)

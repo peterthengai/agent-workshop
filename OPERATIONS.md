@@ -317,7 +317,7 @@ Automatic writes store compressed, shared blocks in `checkpoints/history.sqlite`
 Treat the room, history and vault as sensitive plaintext. An unchanged retry
 checks and repairs reusable blocks. A point shares the room's failure domain.
 Keep an independent verified vault. Reserve space for history, full backups
-and temporary copies. The mutation limit is 32 MiB of database pages. Split
+and temporary copies. The mutation limit is 1 GiB of database pages. Split
 work well before that point to leave space for reconciliation and controls.
 The history and vault require separate monitoring.
 
@@ -421,3 +421,25 @@ For a retired delivery, `not-run` takes no retry flag. Any new delegation
 needs separate approval and a fresh ID. The CLI checks the record structure
 and exact hold binding. The operator must verify the source and its currency.
 No local recovery procedure guarantees exactly-once external execution.
+
+## Source maintenance and recovery
+
+The 0.12 through 0.15 work ships together in 0.15.0. A room on schema 11 needs no database conversion. Back up and verify it first. Update all runtime modules together, including adoption.py. Leave local guides and data in their original room.
+
+A trusted operator can check a set of previously imported documents against fresh local files. For example, save `{"ferry":"guide.txt"}` next to guide.txt in sources.json. Run the following in the room.
+
+    python aw.py --actor operator refresh-plan sources.json
+    python aw.py --actor operator refresh sources.json --apply REVIEWED_DIGEST
+    python aw.py --actor operator doctor
+
+Review the original changes first. The digest covers actor, installation, directory, selectors, kinds and old and new hashes. Changed input requires a new plan. Only relative paths within the manifest directory are accepted. Limit batches to 128 names, 4 MiB per file and 16 MiB total. The command adds revisions in one transaction, preserves earlier evidence, invalidates dependent decisions and flags old pins. Reconcile and re-pin after review. No unattended job runs.
+
+For optional local retrieval use `corpus` to obtain the current digest and passages. Treat them as private and untrusted. Supply the exact query and a complete local embedding map for the same room in a JSON file of up to 4 MiB. For a single passage with ID 7 the shape is
+
+    {"corpus":"DIGEST","query":"boat","model":"example","vector":[1,0],"passages":{"7":[1,1]}}
+
+Run `python aw.py --actor operator hybrid boat --vectors local.json`. Use one model for all vectors. The CLI checks dimensions and hashes, but cannot attest model identity or vector quality. It combines up to 50 lexical and 50 positive cosine matches using reciprocal rank fusion with constant 20. It makes no model calls. Ordinary recall stays lexical. Do not put vectors or exports in Git. This small-corpus feature loads all passages in memory.
+
+Use `capacity` to check page bytes and a 75% review threshold. The 1 GiB per-room guard bounds foreground recovery costs. It does not allocate space or limit original files. Beyond 32 MiB the incremental path streams a temporary SQLite image in 16 KiB chunks. It still hashes every page. Full exports, vault verification, restore and large searches may need several times the database size in RAM and disk. Keep headroom. Run `python -I -B scale_check.py` separately to measure local costs on synthetic partially compressible data near 32, 64, 128, 256 and 1024 MiB. Allow several GiB of free space. This tests storage and recovery, not large search performance.
+
+After a process interruption stop other writers, inspect task and request keys, then run `recovery-status`. It checks the observed image and guides against a verified incremental point. If uncovered, check originals and run `doctor` before `repair-point`. Confirm coverage again and keep a separately verified vault. Never infer a failed transaction from a missing receipt. Repair saves current state and cannot recover lost edits. It cannot certify unrelated history. The tests stop child processes before and after commit and exercise simultaneous keyed submissions. Hardware failure and prolonged contention remain untested.

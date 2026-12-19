@@ -45,3 +45,6 @@
 !/GAP_ANALYSIS.md
 !/IMPROVEMENT_PROPOSAL.md
 !/SAFE_EXPORT.md
+!/adoption.py
+!/test_adoption.py
+!/scale_check.py

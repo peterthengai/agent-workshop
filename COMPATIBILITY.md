@@ -17,7 +17,7 @@ the result body. Account for the envelope separately. Use plain help for
 interactive command discovery. A successful example follows.
 
 ```json
-{"protocol":"aw.cli/1","version":"0.11.0","command":"add","authorized":false,"ok":true,"result":{"task":1}}
+{"protocol":"aw.cli/1","version":"0.15.0","command":"add","authorized":false,"ok":true,"result":{"task":1}}
 ```
 
 | Field | Version 1 meaning |
@@ -107,7 +107,7 @@ invalidation, holds, history, lookup and retry identities before resuming.
 Keep this experimental build on a local filesystem with trusted participants.
 Avoid synchronized folders, shared services and concurrent use of restored
 branches. Account for database growth and disk headroom well below the
-32 MiB write limit. A dense dependency graph, full history read, retention
+1 GiB write limit. A dense dependency graph, full history read, retention
 review or broad search can be expensive. Use compact startup and inspect
 overflow before acting. Actor strings are assertions. The tool cannot
 guarantee exactly-once external effects or authenticate evidence.

@@ -1,6 +1,7 @@
 """Local compressed recovery points and reviewed guide transitions."""
 from contextlib import closing
 import hashlib
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import sqlite3
@@ -27,7 +28,7 @@ CREATE TABLE IF NOT EXISTS points(seq INTEGER PRIMARY KEY,id TEXT UNIQUE, chunks
  guides BLOB, protected INTEGER DEFAULT 0, stamp TEXT DEFAULT CURRENT_TIMESTAMP);
 """
 BLOCK = 16384
-MAX_DB = 32 * 1024 * 1024
+MAX_DB = 1024 * 1024 * 1024
 V9_DEFAULTS = {"dde6b0aeedc711dae555eb02f3b1bc42bf939adf1f67c442759c175a085ce37f",
                "6f7d4ccccb141412e70fb23008b1ee1307444b4f396f7d86e2df1dc4308f6ab9"}
 
@@ -123,7 +124,7 @@ def guide_action(db, root, a):
 def capacity(db):
     pages = db.execute("PRAGMA page_count").fetchone()[0]
     require(pages * db.execute("PRAGMA page_size").fetchone()[0] <= MAX_DB,
-            "32 MiB operating limit. Use a smaller room before admitting more records")
+            "1 GiB operating limit. Use a smaller room before admitting more records")
 
 
 def ledger(root):
@@ -135,39 +136,81 @@ def ledger(root):
     return path
 
 
-def image(db):
+@contextmanager
+def blocks(db):
+    """Read a consistent image. Bound Python allocation even on large rooms."""
     capacity(db)
-    if hasattr(db, "serialize") and db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
-        return db.serialize()
+    size = db.execute("PRAGMA page_count").fetchone()[0] * db.execute("PRAGMA page_size").fetchone()[0]
+    if (size <= 32 * 1024**2 and hasattr(db, "serialize")
+            and db.execute("PRAGMA journal_mode").fetchone()[0] != "wal"):
+        raw = memoryview(db.serialize())
+        yield (raw[i:i+BLOCK] for i in range(0, len(raw), BLOCK))
+        return
     with tempfile.TemporaryDirectory() as temp:
         path = Path(temp) / "image"
         with closing(sqlite3.connect(path)) as dest:
             db.backup(dest)
             dest.execute("PRAGMA journal_mode=DELETE")
-        return path.read_bytes()
+            capacity(dest)
+        with path.open("rb") as f:
+            yield iter(lambda: f.read(BLOCK), b"")
+
+
+def packed_guides(root):
+    return zlib.compress(json.dumps({k: v.decode() for k, v in guides(root).items()},
+                                    sort_keys=True).encode())
+
+
+def coverage(db, root):
+    """Check the latest image against a point, including the actual block contents."""
+    digest = hashlib.sha256()
+    with blocks(db) as chunks:
+        for chunk in chunks:
+            digest.update(chunk)
+    digest.update(packed_guides(root))
+    point = digest.hexdigest()
+    report = {"point": point, "covered": False, "scope": "observed snapshot"}
+    path = root / "checkpoints" / "history.sqlite"
+    if not path.exists():
+        return report
+    require(path.resolve() == path, "Unsafe history path")
+    with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as log:
+        log.execute("BEGIN")
+        if log.execute("SELECT 1 FROM points WHERE id=?", (point,)).fetchone():
+            try:
+                rebuild(log, point)
+            except zlib.error as exc:
+                raise ValueError("Damaged compressed recovery point") from exc
+            report["covered"] = True
+    return report
 
 
 def save(db, root):
-    with closing(sqlite3.connect(ledger(root), timeout=8)) as log, log:
+    with closing(sqlite3.connect(ledger(root), timeout=60)) as log, log:
         log.executescript(INDEX)
         log.execute("BEGIN IMMEDIATE")
-        raw = image(db)
-        packed = zlib.compress(json.dumps({k: v.decode() for k,v in guides(root).items()},
-                                          sort_keys=True).encode())
-        identity = sha(raw + packed)
-        keys = []
-        for i in range(0, len(raw), BLOCK):
-            chunk = raw[i:i+BLOCK]
-            key = sha(chunk)
-            keys.append(key)
-            found = log.execute("SELECT body FROM blobs WHERE sha=?", (key,)).fetchone()
-            try:
-                if found and zlib.decompress(found[0]) == chunk:
+        packed = packed_guides(root)
+        digest = hashlib.sha256()
+        ordered = bytearray()
+        seen = set()
+        with blocks(db) as chunks:
+            for chunk in chunks:
+                digest.update(chunk)
+                key = hashlib.sha256(chunk).digest()
+                ordered.extend(key)
+                if key in seen:
                     continue
-            except zlib.error:
-                pass
-            log.execute("INSERT OR REPLACE INTO blobs VALUES(?,?)", (key, zlib.compress(chunk, 1)))
-        index = zlib.compress(bytes.fromhex("".join(keys)))
+                seen.add(key)
+                found = log.execute("SELECT body FROM blobs WHERE sha=?", (key.hex(),)).fetchone()
+                try:
+                    if found and zlib.decompress(found[0]) == chunk:
+                        continue
+                except zlib.error:
+                    pass
+                log.execute("INSERT OR REPLACE INTO blobs VALUES(?,?)", (key.hex(), zlib.compress(chunk, 1)))
+        digest.update(packed)
+        identity = digest.hexdigest()
+        index = zlib.compress(ordered)
         log.execute("""INSERT INTO points(id,chunks,guides) VALUES(?,?,?)
                        ON CONFLICT(id) DO UPDATE SET chunks=excluded.chunks,guides=excluded.guides
                        WHERE chunks!=excluded.chunks OR guides!=excluded.guides""",
@@ -183,19 +226,22 @@ def keys(index):
     return [raw[i:i+32].hex() for i in range(0, len(raw), 32)]
 
 
-def rebuild(log, point):
+def rebuild(log, point, sink=None):
     row = log.execute("SELECT chunks,guides FROM points WHERE id=?", (point,)).fetchone()
     require(row, "No such point")
-    chunks = []
+    digest = hashlib.sha256()
     for key in keys(row[0]):
         r = log.execute("SELECT body FROM blobs WHERE sha=?", (key,)).fetchone()
         require(r, "Missing chunk")
         data = zlib.decompress(r[0])
         require(sha(data) == key, "Damaged chunk")
-        chunks.append(data)
-    raw = b"".join(chunks)
-    require(sha(raw + row[1]) == point, "Point mismatch")
-    return raw, {k: v.encode() for k,v in json.loads(zlib.decompress(row[1])).items()}
+        require(0 < len(data) <= BLOCK, "Invalid recovery block")
+        digest.update(data)
+        if sink is not None:
+            sink.write(data)
+    digest.update(row[1])
+    require(digest.hexdigest() == point, "Point mismatch")
+    return {k: v.encode() for k,v in json.loads(zlib.decompress(row[1])).items()}
 
 
 def manage(root, a, restore, init, filename):
@@ -205,12 +251,16 @@ def manage(root, a, restore, init, filename):
             log.row_factory = sqlite3.Row
             log.execute("BEGIN IMMEDIATE" if a.command in ("retain", "protect") else "BEGIN")
             if a.command == "rollback":
-                raw, files = rebuild(log, a.point)
                 with tempfile.TemporaryDirectory() as tmp:
                     src = Path(tmp) / "point"
-                    src.write_bytes(raw)
+                    with src.open("xb") as sink:
+                        files = rebuild(log, a.point, sink)
+                    digest = hashlib.sha256()
+                    with src.open("rb") as stream:
+                        for data in iter(lambda: stream.read(1048576), b""):
+                            digest.update(data)
                     return restore(SimpleNamespace(snapshot=src, destination=a.destination, actor=a.actor,
-                                                   point=a.point, guides=files, sha256=sha(raw)), init, filename)
+                                                   point=a.point, guides=files, sha256=digest.hexdigest()), init, filename)
             if a.command == "protect":
                 rebuild(log, a.point)
                 log.execute("UPDATE points SET protected=1 WHERE id=?", (a.point,))

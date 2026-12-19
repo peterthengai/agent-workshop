@@ -70,8 +70,8 @@ cannot roll back earlier completed jobs if the next operation fails.
 
 Stop and start each increment a generation counter. An active reviewer checks
 both the counter and the pause flag so even a brief stop invalidates the run.
-Each committed mutation records a compressed recovery point. The foreground
-path hashes an image of at most 32 MiB and checks shared 16 KiB blocks before
+Each normal mutation attempts to record a compressed recovery point. The foreground
+path streams larger images via a temporary SQLite backup and hashes an image of at most 1 GiB and checks shared 16 KiB blocks before
 reuse. Cost still grows with database size. Expensive relational and full-text
 checks run during doctor, full checkpoint and restore. The incremental tier
 can preserve logical corruption, so keep verified standalone backups. Another writer may
