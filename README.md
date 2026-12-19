@@ -4,7 +4,7 @@ Let one assistant leave evidence and a task for another without copying a chat.
 A small Python CLI stores the handoff in a private folder on one computer.
 It works offline and makes no network calls.
 
-**0.20.0 Ã‚Â· experimental.** Python 3.10+ with SQLite FTS5. No package installation,
+**0.21.0 experimental.** Python 3.10+ with SQLite FTS5. No package installation,
 API keys, or background processes. Tested on Windows with Python 3.14.
 Use [operations](OPERATIONS.md) for agent discovery, bounded work, local model
 review, spending controls, emergency stop and recovery. The controls only apply
@@ -12,6 +12,24 @@ to work managed here. They cannot limit a provider account.
 
 See [managed work](HARNESS.md) for file claims, selective recall, reviewed skills,
 shared execution budgets and a local dashboard. These are opt-in features.
+
+### Evidence and local action checks
+
+Version 0.21 retains schema 11 and the standard list output of `find`.
+To request whole records with an explicit character budget, run
+
+    python aw.py --actor reader find "ticket" --reference ZX-2 --budget 2800
+
+The optional reference adds a search for that ID, even outside the topic.
+Complete letter-and-number IDs rank first. The packet reports omitted rows
+within the returned candidate set. Each search returns at most 20 notes.
+The budget covers the formatted packet, excluding a protocol wrapper.
+A missing row cannot establish a negative. Check sources and later corrections.
+
+For new add, claim, release, finish, send and ack operations the runtime
+checks the saved state inside the transaction. A mismatch rolls back the
+write. A replayed request key retains its historical receipt. Confirm current
+state before relying on it. These checks cover local state only.
 
 Version 0.15 keeps schema 11 and adds reviewed source refresh, optional local
 rank fusion, capacity reporting and recovery checks. See [operations](OPERATIONS.md#source-maintenance-and-recovery).

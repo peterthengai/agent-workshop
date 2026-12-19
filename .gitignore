@@ -54,3 +54,5 @@
 !/dashboard.py
 !/test_harness.py
 !/HARNESS.md
+!/record_context.py
+!/test_record_context.py

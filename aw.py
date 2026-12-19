@@ -24,9 +24,10 @@ import limits
 import contracts
 import adoption
 import harness
+import record_context
 from functools import lru_cache
 
-VERSION = "0.20.0"
+VERSION = "0.21.0"
 SOURCE = Path(__file__).resolve()
 DB = "work.sqlite3"
 SCHEMA = """
@@ -121,7 +122,7 @@ def init(root):
     (root / ".gitignore").write_text("*\n", encoding="utf-8")
     shutil.copyfile(SOURCE, root / "aw.py")
     for module in ("engine.py", "evidence.py", "dispatch.py", "vault.py", "lifecycle.py", "recovery.py", "objectives.py", "contextual.py", "providers.py", "validity.py", "storage.py", "limits.py", "contracts.py", "adoption.py",
-                   "harness.py", "budgets.py", "workfiles.py", "dashboard.py"):
+                   "harness.py", "budgets.py", "workfiles.py", "dashboard.py", "record_context.py"):
         shutil.copyfile(SOURCE.with_name(module), root / module)
     (root / ".github").mkdir()
     for name in ("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", "PROMPT.md"):
@@ -182,12 +183,13 @@ def search(db, text, history):
     words = re.findall(r"[^\W_]+", text)
     require(words, "Include at least one search term")
     query = " AND ".join('"' + w + '"' for w in words)
-    return rows(db, """
+    hits = rows(db, """
         SELECT n.*, replacement.id AS replaced_by FROM lookup
         JOIN notes n ON n.id=lookup.rowid
         LEFT JOIN notes replacement ON replacement.supersedes=n.id
         WHERE lookup MATCH ? AND (? OR replacement.id IS NULL)
-        ORDER BY rank,n.id DESC LIMIT 20""", query, history)
+        ORDER BY rank,n.id DESC LIMIT ?""", query, history, 100 if record_context.ids(text) else 20)
+    return record_context.ordered(text, hits)[:20]
 
 
 def execute(db, a):
@@ -232,7 +234,16 @@ def execute(db, a):
         db.execute("INSERT INTO lookup(rowid,body) VALUES(?,?)", (cur.lastrowid, a.body))
         return {"note": cur.lastrowid}
     if op == "find":
-        return search(db, a.query, a.history)
+        hits = search(db, a.query, a.history)
+        if a.budget is None:
+            require(not a.reference, "Use --budget with --reference")
+            return hits
+        if a.reference:
+            require(record_context.ids(a.reference) == (a.reference.casefold(),), "Supply one exact reference")
+            extra = search(db, a.reference, a.history)
+            seen = {hit["id"] for hit in hits}
+            hits.extend(hit for hit in extra if hit["id"] not in seen)
+        return record_context.packet(a.reference or a.query, hits, a.budget)
     if op == "send":
         require(not a.request.startswith("job."), "Reserved job ID prefix")
         cur = db.execute("""
@@ -300,6 +311,8 @@ def parser():
     find = cmd.add_parser("find", help="Search current note bodies by all terms")
     find.add_argument("query", type=content)
     find.add_argument("--history", action="store_true")
+    find.add_argument("--budget", type=int, help="Bound the JSON evidence packet in characters")
+    find.add_argument("--reference", type=label, help="Supplement a budgeted search with an exact ID")
     send = cmd.add_parser("send", help="Leave a message in the local inbox")
     send.add_argument("recipient", type=label)
     send.add_argument("request", type=label)
@@ -329,6 +342,12 @@ def parser():
 
 def run(root, argv):
     return execute_parsed(root, parser().parse_args(argv))
+
+
+def checked_execute(db, a):
+    result = execute(db, a)
+    record_context.verify(db, a, result)
+    return result
 
 
 def execute_parsed(root, a):
@@ -382,7 +401,7 @@ def execute_parsed(root, a):
                 if a.command == "resolve-guide":
                     result = storage.guide_action(db, root, a)
                 else:
-                    result = lifecycle.create(db, a, execute) if key else execute(db, a)
+                    result = lifecycle.create(db, a, checked_execute) if key else checked_execute(db, a)
                 if a.command in {"refresh", "ingest", "note", "verify", "review", "revalidate", "scope",
                                   "revise", "associate", "reconcile", "reconcile-many", "finish", "claim"}:
                     validity.invalidate(db, a.actor)
