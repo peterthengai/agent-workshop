@@ -249,6 +249,12 @@ models, read native chat history, or connect to provider APIs.
 - Check the evidence yourself. A completed task records an assertion.
   It does not prove that an action took place.
 
+## Testing improvements offline
+
+Use the [experiment runner](IMPROVE.md) to diagnose failed checks, compare
+bounded prompt changes and review their results on fresh cases. The private
+experiment library never applies edits automatically.
+
 ## Development
 
 Run `python -B -m unittest -v` in the source checkout. Run `python aw.py assess`

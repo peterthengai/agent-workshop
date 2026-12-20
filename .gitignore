@@ -58,3 +58,6 @@
 !/test_record_context.py
 !/answer_checks.py
 !/test_answer_checks.py
+!/improve.py
+!/test_improve.py
+!/IMPROVE.md
