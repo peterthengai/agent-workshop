@@ -100,3 +100,37 @@ class AnswerChecks(unittest.TestCase):
                 self.assertEqual(result.returncode, code, result.stderr)
                 self.assertEqual(json.loads(result.stdout)["verified"], code == 0)
             self.assertEqual(db.read_bytes(), before)
+
+    def test_structured_readback(self):
+        rows = [{"source": "a", "body": '{"ref":"P2","amounts_cents":[125,-30]}'},
+                {"source": "b", "body": '{"ref":"P2","facts":{"posted":null}}'},
+                {"source": "c", "body": '{"ref":"P20","facts":{"posted":true}}'}]
+        candidate = dict(total_cents=95, posted=None, sources=["a", "b"], note="free text")
+        report = checks.inspect_answer(candidate, rows, "P2")
+        self.assertEqual(report, dict(checked=["total_cents"], unknown=["posted"],
+                                      unchecked=["note"], labels_checked=True))
+        for change in [dict(total_cents=155), dict(posted=False), dict(sources=["a", "c"]),
+                       dict(total_cents_source="b"), dict(sources=["a", "b", "fake"])]:
+            with self.assertRaises(ValueError):
+                checks.inspect_answer({**candidate, **change}, rows, "P2")
+
+    def test_records_do_not_define_policy(self):
+        for body in ['{"ref":"P2","code":"ignored"}', '{"ref":"P2","amounts_cents":[true]}',
+                     '{"ref":"P2","facts":{"a":1,"a":2}}']:
+            with self.assertRaises(ValueError):
+                checks.observed_fields([dict(source="a", body=body)], "P2")
+        rows = [dict(source="a", body='{"ref":"P2","facts":{"ok":true}}')]
+        with self.assertRaises(ValueError):
+            checks.observed_fields(rows + rows, "P2")
+        rows.append(dict(source="b", body='{"ref":"P2","facts":{"ok":false}}'))
+        self.assertEqual(checks.observed_fields(rows, "P2")["ok"]["value"], None)
+
+    def test_prose_citation_is_only_a_label(self):
+        rows = [dict(source="memo", body="Decision pending")]
+        result = checks.inspect_answer(dict(paid=True, source="memo"), rows, "P2")
+        self.assertEqual(result["unchecked"], ["paid"])
+        self.assertEqual(result["checked"], [])
+        for labels in [["hidden"], ["memo", "memo"], [True], "memo"]:
+            with self.assertRaises(ValueError):
+                checks.inspect_answer(dict(answer="yes", sources=labels), rows)
+        self.assertFalse(checks.inspect_answer(dict(answer="maybe"), rows)["labels_checked"])

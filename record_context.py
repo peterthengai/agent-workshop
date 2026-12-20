@@ -1,4 +1,5 @@
 """Bounded evidence selection and transactional readback. No model or external I/O."""
+import hashlib
 import json
 import re
 
@@ -59,7 +60,26 @@ def packet(query, rows, budget):
 def verify(db, args, receipt):
     """Read back new effects inside the transaction. A mismatch aborts the write."""
     op = args.command
-    if op in ("send", "ack"):
+    if op == "note":
+        key = receipt.get("note")
+        row = db.execute("SELECT author,source,body,supersedes FROM notes WHERE id=?", (key,)).fetchone()
+        ok = (type(key) is int and row and
+              row[:] == (args.actor, args.source, args.body, args.supersedes) and
+              db.execute("SELECT 1 FROM lookup WHERE rowid=? AND body=?", (key, args.body)).fetchone())
+    elif op == "pin":
+        row = db.execute("SELECT passage,excerpt,purpose,author FROM bookmarks WHERE name=?",
+                         (args.name,)).fetchone()
+        ok = (row and row[:] == (args.passage, args.excerpt, args.purpose, args.actor)
+              and receipt.get("pinned") == args.name)
+    elif op == "ingest":
+        row = db.execute("SELECT id,kind,sha,original FROM current_docs WHERE name=?",
+                         (args.name,)).fetchone()
+        ok = (row and row[1] == args.kind and row[3] == args.raw and
+              row[2] == receipt.get("sha") == hashlib.sha256(row[3]).hexdigest())
+        if ok and receipt.get("changed"):
+            count = db.execute("SELECT COUNT(*) FROM passages WHERE doc=?", (row[0],)).fetchone()[0]
+            ok = type(receipt.get("passages")) is int and count == receipt["passages"]
+    elif op in ("send", "ack"):
         sender = args.actor if op == "send" else args.sender
         row = db.execute("SELECT recipient,body,acknowledged FROM messages WHERE sender=? AND request=?",
                          (sender, args.request)).fetchone()

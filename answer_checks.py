@@ -1,4 +1,5 @@
 """Compare structured claims with operator-supplied observations, without tools."""
+import io
 import json
 import re
 from pathlib import Path
@@ -129,3 +130,95 @@ def check(path, stream):
     with Path(path).open("rb") as handle:
         rules = load(handle)
     return compare(rules, load(stream))
+
+
+def check_labels(labels, shown):
+    """Reject proposed source labels outside the actual input window."""
+    require(type(labels) is list and all(type(label) is str and label.strip() for label in labels))
+    if len(set(labels)) != len(labels) or not set(labels) <= set(shown):
+        raise ValueError("Duplicate or unavailable citation")
+
+
+def _observations(rows, reference):
+    """Interpret only explicit, scoped data. Never run commands from a record."""
+    observations = {}
+    for row in rows:
+        label, text = row["source"], row["body"]
+        if not text.lstrip().startswith("{"):
+            continue
+        try:
+            doc = load(io.BytesIO(text.encode("utf-8")))
+        except ValueError:
+            raise ValueError("Malformed structured evidence") from None
+        require(type(doc) is dict)
+        if doc.get("ref") != reference:
+            continue
+        if set(doc) == {"ref", "facts"}:
+            require(type(doc["facts"]) is dict)
+            for field, value in doc["facts"].items():
+                observations.setdefault(name(field), {})[label] = scalar(value)
+        elif set(doc) == {"ref", "amounts_cents"}:
+            parts = doc["amounts_cents"]
+            require(type(parts) is list and parts)
+            rule = dict(kind="sum", complete=True,
+                        sources={str(i): value for i, value in enumerate(parts)})
+            observations.setdefault("total_cents", {})[label] = expected(rule)[0]
+        else:
+            raise ValueError("Unsupported record for requested reference")
+    return observations
+
+
+def observed_fields(rows, reference):
+    """Build a separate readback from all supplied rows for one exact reference."""
+    name(reference)
+    labels = [row["source"] for row in rows]
+    check_labels(labels, labels)
+    fields_by_name = {}
+    for key, sources in _observations(rows, reference).items():
+        value, labels = expected(dict(kind="fact", sources=sources))
+        fields_by_name[key] = {"value": value, "cite": sorted(labels)}
+    return fields_by_name
+
+
+def inspect_answer(candidate, rows, reference=None):
+    """Check extracted fields against the rows actually supplied by the host.
+
+    Reject contradictions. Return coverage separately from untrusted model data.
+    A label match alone says nothing about whether prose is supported.
+    """
+    require(type(candidate) is dict and candidate and type(rows) is list)
+    visible = [row["source"] for row in rows]
+    require(all(type(label) is str and label for label in visible))
+    by_field, general, claims = {}, [], {}
+    for key, value in candidate.items():
+        name(key)
+        if key in ("source", "sources", "cite"):
+            require(not general)
+            general = [value] if key == "source" else value
+            check_labels(general, visible)
+            require(general)
+        elif key.endswith("_source"):
+            by_field[key[:-7]] = value
+            check_labels([value], visible)
+        else:
+            claims[key] = value
+    require(claims and by_field.keys() <= claims.keys())
+    observations = {}
+    if reference is not None:
+        name(reference)
+        observations = observed_fields(rows, reference)
+    checked, unknown, unchecked = [], [], []
+    for key, value in claims.items():
+        labels = [by_field[key]] if key in by_field else general
+        if key not in observations:
+            unchecked.append(key)
+            continue
+        observed = observations[key]
+        refs = set(observed["cite"])
+        if not refs <= set(labels) or (key in by_field and refs != set(labels)):
+            raise ValueError("Missing or unrelated field citation")
+        if not same(scalar(value), observed["value"]):
+            raise ValueError("Claim contradicts the available records")
+        (unknown if value is None else checked).append(key)
+    return {"checked": checked, "unknown": unknown, "unchecked": unchecked,
+            "labels_checked": bool(general or by_field)}

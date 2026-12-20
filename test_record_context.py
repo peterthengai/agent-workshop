@@ -68,3 +68,24 @@ class RecordContextTest(unittest.TestCase):
         self.assertFalse(self.act("send", "reader", "m1", "status")["created"])
         self.act("ack", "reader", "m1")
         self.assertTrue(self.act("sent")[0]["acknowledged"])
+
+    def test_evidence_write_readbacks(self):
+        execute = aw.execute
+
+        def incorrect(db, args):
+            execute(db, args)
+            return {"note": 77, "sha": "other", "pinned": "wrong"}
+
+        data = self.root.parent / "input.txt"
+        data.write_text("sample text")
+        with patch.object(aw, "execute", incorrect):
+            for args in [("note", "sample", "--source", "one"), ("ingest", "source", str(data))]:
+                with self.assertRaisesRegex(ValueError, "readback"):
+                    self.act(*args)
+        self.assertEqual(self.act("find", "sample"), [])
+        self.assertEqual(self.act("catalog"), [])
+        self.assertTrue(self.act("ingest", "source", str(data))["changed"])
+        self.assertFalse(self.act("ingest", "source", str(data))["changed"])
+        with patch.object(aw, "execute", incorrect), self.assertRaisesRegex(ValueError, "readback"):
+            self.act("pin", "match", "1", "sample", "--purpose", "outcome")
+        self.assertEqual(self.act("context"), [])

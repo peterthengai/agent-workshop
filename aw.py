@@ -28,7 +28,7 @@ import answer_checks
 import record_context
 from functools import lru_cache
 
-VERSION = "0.22.0"
+VERSION = "0.23.0"
 SOURCE = Path(__file__).resolve()
 DB = "work.sqlite3"
 SCHEMA = """
@@ -348,6 +348,8 @@ def run(root, argv):
 
 
 def checked_execute(db, a):
+    if a.command == "ingest" and not hasattr(a, "raw"):
+        a.raw = evidence.read(a.path)
     result = execute(db, a)
     record_context.verify(db, a, result)
     return result

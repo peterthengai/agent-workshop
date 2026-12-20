@@ -4,7 +4,7 @@ Let one assistant leave evidence and a task for another without copying a chat.
 A small Python CLI stores the handoff in a private folder on one computer.
 It works offline and makes no network calls.
 
-**0.22.0 experimental.** Python 3.10+ with SQLite FTS5. No package installation,
+**0.23.0 experimental.** Python 3.10+ with SQLite FTS5. No package installation,
 API keys, or background processes. Tested on Windows with Python 3.14.
 Use [operations](OPERATIONS.md) for agent discovery, bounded work, local model
 review, spending controls, emergency stop and recovery. The controls only apply
@@ -12,6 +12,41 @@ to work managed here. They cannot limit a provider account.
 
 See [managed work](HARNESS.md) for file claims, selective recall, reviewed skills,
 shared execution budgets and a local dashboard. These are opt-in features.
+
+### Automatic readback and evidence checks
+
+Version 0.23 checks new notes and their search entries, imported document
+bytes and digests, and saved bookmarks inside the write transaction. A
+mismatched readback aborts the change. Existing task and message checks
+remain automatic. The schema stays at 11.
+
+Model hosts can call `answer_checks.inspect_answer(candidate, rows, reference)`
+on every structured extraction before displaying it. Use only the actual
+rows shown to the model. Take the reference from the request. Never let
+the model supply its own evidence. A mismatch raises ValueError. The
+report lists checked, unknown and unchecked fields separately.
+
+```python
+from answer_checks import inspect_answer
+
+rows = [{"source": "statement", "body": '{"ref":"P2","amounts_cents":[125,-30]}'},
+        {"source": "ledger", "body": '{"ref":"P2","facts":{"posted":null}}'}]
+report = inspect_answer({"total_cents": 95, "posted": None,
+                         "sources": ["statement", "ledger"]}, rows, "P2")
+assert report["checked"] == ["total_cents"] and report["unknown"] == ["posted"]
+```
+
+Use one complete signed integer list per total. Each source label must
+identify a unique record. Matching JSON records contain an exact ref and
+either amounts_cents or a facts object of scalar observations. Values in
+conflicting records resolve to null. Each checked field requires every
+supporting label. Use source, sources, cite, or a field-specific key
+like posted_source. The host can display the independent readback with
+`observed_fields(rows, reference)` or check a list of citations with
+`check_labels(labels, shown)`. Matching labels establish visibility only.
+Free text has no automatic truth check. The host must handle omissions,
+freshness and trust in the source records. Never count unchecked fields
+as verified or retry a write because an answer was rejected.
 
 ### Check a structured answer
 
