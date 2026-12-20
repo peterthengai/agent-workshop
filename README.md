@@ -4,7 +4,7 @@ Let one assistant leave evidence and a task for another without copying a chat.
 A small Python CLI stores the handoff in a private folder on one computer.
 It works offline and makes no network calls.
 
-**0.21.0 experimental.** Python 3.10+ with SQLite FTS5. No package installation,
+**0.22.0 experimental.** Python 3.10+ with SQLite FTS5. No package installation,
 API keys, or background processes. Tested on Windows with Python 3.14.
 Use [operations](OPERATIONS.md) for agent discovery, bounded work, local model
 review, spending controls, emergency stop and recovery. The controls only apply
@@ -12,6 +12,57 @@ to work managed here. They cannot limit a provider account.
 
 See [managed work](HARNESS.md) for file claims, selective recall, reviewed skills,
 shared execution budgets and a local dashboard. These are opt-in features.
+
+### Check a structured answer
+
+Version 0.22 adds an optional, read-only check. A trusted caller prepares
+`rules.json` from independent records and sends only the proposed answer on
+standard input. For example, save this file and run the PowerShell example.
+
+```json
+{
+  "net": {"kind":"sum","complete":true,"sources":{"line-1":137,"line-2":-85}},
+  "posted": {"kind":"fact","sources":{"statement-3":null}}
+}
+```
+
+```powershell
+'{"net":{"value":52,"cite":["line-1","line-2"]},"posted":{"value":null,"cite":["statement-3"]}}' | python aw.py check-answer rules.json
+```
+
+The total matches. Posting remains unknown. Plain CLI exits are 0 for a
+fully verified answer, 3 for a mismatch, 4 for a match with unresolved
+claims and 1 for invalid data. In Python call
+`answer_checks.compare(rules, answers)`. With the JSON protocol, inspect
+`result.verified` even if the command itself succeeded. Never treat matching
+an unknown value as confirmation. A verified false value confirms a negative
+observation. Require true as well for a successful action or passing suite.
+
+Supply exactly one answer per named rule. Each answer must cite exactly
+the distinct keys in its rule's sources, in any order. Each rule uses
+current observations for one claim. Use unique record or line IDs.
+
+* `fact` accepts strings, integers, booleans or null. Missing, conflicting
+  or inconclusive evidence requires null. A partial search alone cannot
+  establish a negative.
+* `sum` adds signed integers in the same unit, such as cents. Incomplete
+  coverage (`complete: false`) requires null, even with some rows available.
+* `action` adds `request` and `target` IDs. Supply an empty sources object
+  until independent readback, then one entry such as
+  `"receipt-7":{"request":"run-7","target":"item-9","confirmed":true}`.
+  Require a fresh, single-use request ID and matching destination.
+* `tests` adds a `revision` ID and a nonempty `required` list of test IDs.
+  Supply results by test ID, such as `"ties":{"revision":"v2","passed":true}`.
+  Any observed failure establishes false. Missing tests otherwise leave
+  the result unknown. Foreign revisions and unexpected tests are rejected.
+
+Keep the rules, their path and evidence collection under operator control.
+The checker neither authenticates receipts nor runs proposed code. It checks
+only the structured fields supplied. It cannot verify arbitrary prose, grant
+permission or establish that the caller chose all relevant records. Limit
+each UTF-8 JSON input to 256 KiB and each contract to 256 claims. IDs are
+case-sensitive ASCII letters or digits followed by up to 127 letters,
+digits or characters from `._:/-`. No room or model is required.
 
 ### Evidence and local action checks
 

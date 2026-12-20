@@ -24,10 +24,11 @@ import limits
 import contracts
 import adoption
 import harness
+import answer_checks
 import record_context
 from functools import lru_cache
 
-VERSION = "0.21.0"
+VERSION = "0.22.0"
 SOURCE = Path(__file__).resolve()
 DB = "work.sqlite3"
 SCHEMA = """
@@ -122,7 +123,7 @@ def init(root):
     (root / ".gitignore").write_text("*\n", encoding="utf-8")
     shutil.copyfile(SOURCE, root / "aw.py")
     for module in ("engine.py", "evidence.py", "dispatch.py", "vault.py", "lifecycle.py", "recovery.py", "objectives.py", "contextual.py", "providers.py", "validity.py", "storage.py", "limits.py", "contracts.py", "adoption.py",
-                   "harness.py", "budgets.py", "workfiles.py", "dashboard.py", "record_context.py"):
+                   "harness.py", "budgets.py", "workfiles.py", "dashboard.py", "record_context.py", "answer_checks.py"):
         shutil.copyfile(SOURCE.with_name(module), root / module)
     (root / ".github").mkdir()
     for name in ("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", "PROMPT.md"):
@@ -335,6 +336,8 @@ def parser():
     limits.commands(cmd, label)
     adoption.commands(cmd, content)
     harness.commands(cmd, label, content)
+    check = cmd.add_parser("check-answer", help="Check JSON on stdin against independent evidence")
+    check.add_argument("rules", type=Path)
     cmd.add_parser("recovery-status", help="Verify incremental coverage of the observed image")
     cmd.add_parser("repair-point", help="Verify the room and save a recovery point without replaying work")
     return p
@@ -351,6 +354,8 @@ def checked_execute(db, a):
 
 
 def execute_parsed(root, a):
+    if a.command == "check-answer":
+        return answer_checks.check(a.rules, sys.stdin.buffer)
     if a.command == "contract":
         return contracts.describe()
     if a.command == "init":
@@ -472,13 +477,16 @@ if __name__ == "__main__":
         print(contextual.encode(response))
         sys.exit(code)
     try:
-        output = run(SOURCE.parent, sys.argv[1:])
+        args = parser().parse_args(sys.argv[1:])
+        output = execute_parsed(SOURCE.parent, args)
         if isinstance(output, str):
             print(output)
         elif isinstance(output, dict) and "untrusted" in output:
             print(contextual.encode(output))
         else:
             print(json.dumps(output, ensure_ascii=True, indent=2))
+        if args.command == "check-answer" and not output["verified"]:
+            sys.exit(4 if output["matched"] else 3)
     except lifecycle.CommittedError as exc:
         print(json.dumps({"error": str(exc), "committed": True, "snapshot": False,
                           "key": exc.key, "result": exc.result}), file=sys.stderr)
