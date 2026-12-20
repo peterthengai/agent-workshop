@@ -66,12 +66,39 @@ DETAIL = {
 }
 
 
+# Only the requested workflow enters the briefing. These are navigation
+# hints for an existing CLI, never an allowlist or executable instructions.
+FOCUS = {
+    "read": (("find", "recall", "detail", "catalog"),
+             "Find searches notes. Recall searches imports. Verify the current source and exact citation."),
+    "task": (("show", "explain", "objective", "claim", "file-check", "finish", "release"),
+             "Check goal revision, requirements, controls and resources. Accept transfers first. "
+             "Use stable --key on creation and --consequential when needed. Use only this attempt's "
+             "--claim ID. Supply --evidence and --document NAME SHA256 for each import. "
+             "Use finish --uncertain and stop if execution is unclear."),
+    "handoff": (("resume", "deliveries", "sent", "ack", "reply", "confirm"),
+                "Check prior delivery first. Acknowledgment records receipt only. Reply with --proof. "
+                "Confirm the exact request and completed turn in the authorized thread."),
+    "provider": (("providers", "packet", "job", "check-result"),
+                 "Inspect packet history and match job ID, scope, current sources and actual result. "
+                 "Reservations do not authorize calls. Check independent evidence."),
+    "review": (("show", "explain", "verify", "review", "holds", "check-answer"),
+               "Inspect blocked_by origins. Require independent verification and separate explicit "
+               "approval tied to the inspected --submission digest. Escalate unresolved holds."),
+    "recovery": (("doctor", "guides", "recovery-status", "holds", "lineage", "points"),
+                 "Preserve originals. Verify backups and restore separately. Review guide conflicts, "
+                 "holds and uncertain effects with the operator before restart."),
+}
+
+
 def commands(cmd, label, content):
     p = cmd.add_parser("startup", help="Bounded inert briefing in one read transaction")
     budget = p.add_mutually_exclusive_group()
     budget.add_argument("--budget", type=int, default=4096)
     budget.add_argument("--full", action="store_true")
     p.add_argument("--query", type=content)
+    p.add_argument("--focus", choices=tuple(FOCUS),
+                   help="Include current resource usage and one workflow in the same snapshot")
     p = cmd.add_parser("changes", help="Incremental knowledge feed")
     p.add_argument("--after", type=label)
     p.add_argument("--limit", type=int, default=50)
@@ -229,15 +256,29 @@ def relevant(db, query, full=False):
             for k, refs in grouped.items()], scanned > 1024 and not full
 
 
-def startup(db, a):
+def startup(db, a, state=None):
     require(a.budget >= 128, "Budget must allow 128 units for the overflow report")
+
+    def records():
+        yield from required(db, a.actor)
+        focus = getattr(a, "focus", None)
+        if focus:
+            commands, checks = FOCUS[focus]
+            status = state(db)
+            if status["paused"]:
+                commands = ()
+                checks = "Paused. Stop and refer recovery to the operator."
+            usage = {k: status[k] for k in ("occupied", "tokens_reserved", "micros_reserved")}
+            yield {"workflow": {"focus": focus, "commands": list(commands), "checks": checks,
+                                "authorized": False, "usage": usage}}
+
     if a.full:
-        return assemble(a, list(required(db, a.actor)), *relevant(db, a.query, True))
+        return assemble(a, list(records()), *relevant(db, a.query, True))
     # Cap SQLite VM work as well as returned bytes. Never hide a failed read.
     ticks = iter(range(2000))
     db.set_progress_handler(lambda: next(ticks, None) is None, 10000)
     try:
-        mandatory = list(islice(required(db, a.actor), 513))
+        mandatory = list(islice(records(), 513))
         if len(mandatory) > 512:
             return assemble(a, mandatory, [], True)
         return assemble(a, mandatory, *relevant(db, a.query))
@@ -264,6 +305,10 @@ def assemble(a, mandatory, optional, capped):
         if key == "selected" and result["missing"]:
             break
         for item in data:
+            # Workflow is last. A large earlier restriction might not fit
+            # even though the command list would. Fail closed in that case.
+            if key == "required" and "workflow" in item and result["missing"] != 1:
+                continue
             cost = len(encode(item)) + bool(result[key])
             if a.full or cost <= remaining:
                 remaining -= cost
@@ -273,9 +318,9 @@ def assemble(a, mandatory, optional, capped):
     return result
 
 
-def execute(db, a):
+def execute(db, a, state=None):
     if a.command == "startup":
-        return startup(db, a)
+        return startup(db, a, state)
     if a.command == "changes":
         return changes(db, a)
     if a.command == "detail":

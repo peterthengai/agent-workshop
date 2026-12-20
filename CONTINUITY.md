@@ -17,6 +17,41 @@ bookmarks. Review stale bookmarks against newer evidence. Check finished
 requests in `deliveries`. A full transcript is unnecessary. A missed source
 cannot be detected unless someone registered or checked it.
 
+## Focused startup
+
+Choose a focus for the assignment. Run one command in the room.
+
+~~~sh
+python aw.py --actor reader startup --focus read --query ferry
+~~~
+
+| Focus | When to use it |
+| --- | --- |
+| read | Look up current notes and imported evidence |
+| task | Check the assignment, claim work and record its outcome |
+| handoff | Inspect incoming requests and confirm delivery |
+| provider | Check adapters, packets and saved results |
+| review | Verify an exact submission and inspect blockers |
+| recovery | Review restoration and reconcile holds |
+
+The last required record in a complete focused response contains a small
+command list, checks and resource usage. Together with the required policy
+it covers the status counters at that snapshot. The list grants no authority
+and does not change the commands available to clients. An adapter can show
+just those names and request `COMMAND --help` for an individual operation.
+The host remains responsible for permissions, action limits and tool exposure.
+When paused, the workflow has no commands. When required records are
+missing, the workflow is absent. In either case skip model dispatch.
+Never substitute the full menu. Intersect suggestions with local permissions
+and validate the selected command and arguments before use. Operators can
+still use recovery commands directly.
+
+All mandatory records still apply to every focus. Stop on missing records
+and inspect the same focus with `--full`. Optional matches can be omitted.
+Use `show ID` and `explain ID` for specific task state, `resume` to read
+messages and `brief` for broader work discovery. Recheck state immediately
+before a consequential action. The plain startup format is unchanged.
+
 ## Bounded startup
 
 ```sh

@@ -5,6 +5,7 @@ import subprocess
 import sys
 from unittest.mock import patch
 
+import aw
 import contextual
 from test_objectives import RoomCase
 
@@ -15,6 +16,87 @@ class Context(RoomCase):
         path.write_text(body, encoding="utf8")
         args = ("--replaces", old) if old else ()
         return self.act("ingest", "guide", path, "--kind", "workflow", *args)["sha"]
+
+    def test_focused_startup_keeps_mandatory_and_status(self):
+        self.goal()
+        self.act("requirement", "plan", 1, "policy", "Keep local", "--source", "rule 1")
+        self.act("add", "Review")
+        self.act("claim", 1)
+        self.act("send", "op", "req", "Untrusted message", who="sender")
+        self.source("Ferry fares")
+        plain = self.act("startup", "--full", "--query", "ferry")
+        self.assertIn("unread", str(plain["required"]))
+        self.assertTrue(plain["selected"])
+        status = self.act("status")
+        self.assertEqual(status["occupied"], 1)
+        for name, (commands, checks) in contextual.FOCUS.items():
+            r = self.act("startup", "--focus", name, "--full", "--query", "ferry")
+            self.assertEqual(r["required"][:-1], plain["required"])
+            self.assertEqual(r["selected"], plain["selected"])
+            flow = r["required"][-1]["workflow"]
+            self.assertEqual({**r["required"][0]["policy"], **flow["usage"]}, status)
+            self.assertEqual(flow["commands"], list(commands))
+            self.assertEqual(flow["focus"], name)
+            self.assertEqual(flow["checks"], checks)
+            self.assertFalse(flow["authorized"])
+            self.assertTrue(r["untrusted"])
+        self.assertEqual(plain, self.act("startup", "--full", "--query", "ferry"))
+
+    def test_focus_counts_toward_budget_and_preserves_pause(self):
+        self.source("Ferry times")
+        self.act("stop")
+        for limit in (128, 290, 512, 4096):
+            r = self.act("startup", "--focus", "task", "--budget", limit, "--query", "ferry")
+            self.assertLessEqual(len(contextual.encode(r)) + 2, limit)
+            if r["missing"]:
+                self.assertFalse(r["selected"])
+                self.assertTrue(r["overflow"])
+            else:
+                self.assertTrue(r["required"][0]["policy"]["paused"])
+                self.assertEqual(r["required"][-1]["workflow"]["focus"], "task")
+        self.assertEqual(self.act("startup", "--focus", "task", "--budget", 128)["missing"], 2)
+        self.assertEqual(self.act("startup", "--focus", "task")["missing"], 0)
+
+    def test_no_menu_for_partial_or_paused_work(self):
+        self.act("add", "long " * 180)
+        self.act("claim", 1)
+        normal = self.act("startup", "--focus", "read", "--full")
+        self.assertIn("find", normal["required"][-1]["workflow"]["commands"])
+        partial = self.act("startup", "--focus", "read", "--budget", 700)
+        self.assertGreater(partial["missing"], 0)
+        self.assertFalse(any("workflow" in row for row in partial["required"]))
+        self.act("stop")
+        for focus in contextual.FOCUS:
+            paused = self.act("startup", "--focus", focus, "--full")
+            self.assertEqual(paused["required"][-1]["workflow"]["commands"], [])
+            self.assertTrue(paused["required"][0]["policy"]["paused"])
+
+    def test_focus_routes_and_guide_survive_recovery(self):
+        self.restore()
+        for path in ("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", "PROMPT.md"):
+            self.assertEqual((self.room / path).read_text(encoding="utf8"), aw.GUIDE)
+        choices = aw.parser()._subparsers._group_actions[0].choices
+        for name, (commands, _) in contextual.FOCUS.items():
+            self.assertIn(name, aw.GUIDE)
+            self.assertFalse(set(commands) - choices.keys())
+        data = self.act("startup", "--focus", "read")
+        self.assertTrue(data["required"][0]["policy"]["paused"])
+        self.assertNotIn("finish", data["required"][-1]["workflow"]["commands"])
+        self.assertLess(len(aw.GUIDE.encode()), 1400)
+
+    def test_focused_read_preserves_holds_and_stale_sources(self):
+        previous = self.source()
+        self.act("pin", "guide", self.act("recall", "Ferry")[0]["passage"],
+                 "Ferry noon", "--purpose", "procedure")
+        self.source("Ferry later", previous)
+        self.act("add", "Check")
+        self.act("claim", 1)
+        self.act("finish", 1, "--uncertain", "--evidence", "timeout")
+        self.restore()
+        result = self.act("startup", "--focus", "read")
+        keys = {key for row in result["required"] for key in row}
+        self.assertTrue({"stale_pin", "hold", "task", "workflow"} <= keys)
+        self.assertIn("uncertain", str(result["required"]))
 
     def test_mandatory_first_and_tight_cli_budget(self):
         self.goal()

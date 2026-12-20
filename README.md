@@ -4,7 +4,7 @@ Let one assistant leave evidence and a task for another without copying a chat.
 A small Python CLI stores the handoff in a private folder on one computer.
 It works offline and makes no network calls.
 
-**0.23.0 experimental.** Python 3.10+ with SQLite FTS5. No package installation,
+**0.24.0 experimental.** Python 3.10+ with SQLite FTS5. No package installation,
 API keys, or background processes. Tested on Windows with Python 3.14.
 Use [operations](OPERATIONS.md) for agent discovery, bounded work, local model
 review, spending controls, emergency stop and recovery. The controls only apply
@@ -12,6 +12,15 @@ to work managed here. They cannot limit a provider account.
 
 See [managed work](HARNESS.md) for file claims, selective recall, reviewed skills,
 shared execution budgets and a local dashboard. These are opt-in features.
+
+### Focused startup
+
+Version 0.24 shortens the default client guides. Start a session with
+`python aw.py --actor reader startup --focus read --query ferry`. The
+[focused briefing](CONTINUITY.md#focused-startup) includes the current
+policy, capacity usage, mandatory records and one workflow. Old commands
+and schema 11 remain compatible. Existing rooms keep their installed
+guides until a reviewed upgrade.
 
 ### Automatic readback and evidence checks
 
