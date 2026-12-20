@@ -252,7 +252,7 @@ models, read native chat history, or connect to provider APIs.
 ## Testing improvements offline
 
 Use the [experiment runner](IMPROVE.md) to diagnose failed checks, compare
-bounded prompt changes and review their results on fresh cases. The private
+fixed or locally generated instructions and review results on fresh cases. The private
 experiment library never applies edits automatically.
 
 ## Development

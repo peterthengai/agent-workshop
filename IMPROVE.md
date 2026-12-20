@@ -1,6 +1,6 @@
 # Testing changes to an assistant
 
-Use this optional experiment runner from the Agent Workshop source checkout. It works with offline fixtures. It never starts a model, changes a room or publishes a skill. Its design draws on [Harness²](https://github.com/google-research/harness2). The proposals here come from a fixed set of instructions. A trusted scorer checks every output.
+Use this optional experiment runner from the Agent Workshop source checkout. It works with offline fixtures. It never starts a model, changes a room or publishes a skill. Its design draws on [Harness²](https://github.com/google-research/harness2). The default proposals come from a fixed set of instructions. An optional local editor can draft new ones. A trusted scorer checks every output.
 
 ## Try it
 
@@ -42,9 +42,17 @@ def experiment(folder, local_client, scorer, samples):
 
 Use stable identifiers for the exact weights and model settings, grader revision and task family. Supply a trusted local model adapter and a deterministic grader. Only the system instructions and the current conversation reach the generation callback. Each arm has its own conversation. The grader returns a dictionary of boolean checks and a list of critical error labels. A critical error needs a failed check. Source labels, case identifiers and field names must contain no private data.
 
+## Generate fresh instructions locally
+
+Pass `editor=generate` to the example above to use the same local model as a writer. You can also supply a separate local callback with the same signature. Use a stateless, tool-free client with synthetic records and isolated conversations. The editor receives a general drafting request and a separate request about the focus with the most failed development checks. Only the focus affects the topic. The runner sends no case text, field names, source IDs, answers or system instructions from the benchmark to the editor. A callback running in the same process must still be trusted.
+
+For a nonempty set of failures, the editor writes two short instructions before either is tested. Allow two extra calls in the worst case. For example, three single-turn development cases, eight validation turns and six regression turns require `Budget(42, 350, 14700, 540)`. Each draft is capped at the smaller of the per-call limit and 128 output tokens. The runner charges both calls to the same time and output budgets. A clean baseline skips drafting.
+
+The format check accepts a single short line of English prose, normalizes semicolons to commas and rejects duplicate drafts and some control phrases. This cannot establish that the advice is safe or correct. Invalid drafts fail the trial. Inspect the exact normalized text in the private `drafts.json` file and the field-level changes before considering a new instruction. Keep the trials separate from production. Generated instructions have content-based identifiers. History checks for repeated validation inputs still apply, but earlier generated text never becomes a prompt or a vote in the fixed library.
+
 ## Decision rules
 
-1. Run development cases with the baseline. Stop on a clean result. Group failures by the preassigned focus and select a general instruction and a targeted one. Model-specific history prioritizes successful guidance, penalizes regressions and breaks ties against edits that made no difference. Changed guidance invalidates incompatible history.
+1. Run development cases with the baseline. Stop on a clean result. Group failures by the preassigned focus and select a general instruction and a targeted one. In fixed mode, model-specific history prioritizes successful guidance, penalizes regressions and breaks ties against edits that made no difference. Changed guidance invalidates incompatible history.
 2. Run both proposals on the same inputs. Combine only changes with gains, no field loss and no new critical error. Test the combination separately. Prefer more fixed fields, then fewer changes. A remaining critical error disqualifies a plan.
 3. Freeze one plan on disk before testing it against fresh cases and a fixed regression suite. Never select a runner-up after seeing those results. Require improvement on fresh cases, no loss of any previously correct check and zero candidate critical errors on both sets. A passing report still needs independent review before anyone uses it elsewhere.
 

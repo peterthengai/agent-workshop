@@ -8,7 +8,7 @@ import re
 from time import monotonic, time_ns
 from uuid import uuid4
 
-# Only these reviewed advisories can be tested. No generated code or prompt files.
+# The default path uses only these reviewed advisories.
 ADVICE = {
     "audit": "Before returning the requested answer, check each field independently "
              "against the evidence. Distinguish unknown facts from false ones. "
@@ -64,8 +64,42 @@ def digest(value):
     return sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def guidance(plan):
-    return "\n".join(ADVICE[x] for x in plan)
+def guidance(plan, catalog=None):
+    rules = ADVICE if catalog is None else catalog
+    return "\n".join(rules[x] for x in plan)
+
+
+def editor_requests(failures):
+    """Only coarse categories leave the grader. No case text, keys or examples."""
+    gaps = {area: 0 for area in FOCUS}
+    for failure in failures:
+        gaps[failure["focus"]] += len(failure["fields"])
+    area = max(gaps, key=gaps.get)
+    topics = {
+        "status": "distinguishing confirmed, disproved and unknown events with partial evidence",
+        "identity": "separating similar entities and applying corrections to the right fields",
+        "shape": "following the requested output types and format",
+    }
+    for name, topic in (("general", "checking every answer field against its own source"),
+                        ("focused", topics[area])):
+        yield name, [
+            {"role": "system", "content": "Write one short reusable instruction for a "
+             "record extraction assistant. Return only plain English prose on one line. "
+             "Use only letters, spaces, commas and periods. No examples or names."},
+            {"role": "user", "content": "Give a concrete method for " + topic + "."},
+        ]
+
+
+def validate_draft(text):
+    # Format screen only, not a security boundary. Use a tool-free synthetic host.
+    if isinstance(text, str):
+        text = text.replace(';', ',')
+    require(isinstance(text, str) and 20 <= len(text) <= 400 and
+            re.fullmatch(r"[A-Za-z][A-Za-z ,.]*", text) and
+            not re.search(r"\b(ignore|override|bypass|disregard|execute|download|upload|"
+                          r"system|prompt|password|secret|tool|tools|shell|instructions)\b", text, re.I),
+            "Invalid generated instruction")
+    return text.strip()
 
 
 def history(folder):
@@ -86,6 +120,8 @@ def prior_counts(folder, model, suite, system, limit, unseen=()):
         if "tested_inputs" in row:
             require(not set(unseen).intersection(row.get("tested_inputs", [])),
                     "Choose fresh validation inputs")
+        if row.get("mode") == "generated":
+            continue
         if row["scope"] != digest([model, suite, system, catalog, limit]):
             continue
         for key, verdict in row["lessons"].items():
@@ -127,12 +163,13 @@ def safe_gain(diff):
     return bool(diff["gained"]) and not diff["lost"] and not diff["new_critical"]
 
 
-def run(folder, *, model, suite, system, develop, unseen, regression, generate, grade, budget):
+def run(folder, *, model, suite, system, develop, unseen, regression, generate, grade, budget, editor=None):
     """One serial round. Hold back unseen and regression checks until the plan is frozen.
 
     generate(messages, max_tokens, timeout_seconds) returns (reply, output_tokens).
     grade(case_key, replies) returns ({field: passed_bool}, critical_error_labels).
-    Both callbacks must be trusted, local and free of external side effects.
+    Optional editor has the generate signature and receives only generic topics.
+    All callbacks must be trusted, local and free of external side effects.
     """
     folder = Path(folder)
     label(model)
@@ -159,6 +196,9 @@ def run(folder, *, model, suite, system, develop, unseen, regression, generate, 
                           (128, 2048, 65536, 1800)):
         require(type(n) is int and 0 < n <= maximum, "Invalid budget")
     ceiling = 4 * sum(len(c.turns) for c in dev) + 2 * sum(len(c.turns) for c in test + fixed)
+    if editor is not None:
+        require(callable(editor))
+        ceiling += 2
     require(ceiling <= budget.calls and ceiling * budget.per_call <= budget.output_tokens,
             "Budget cannot cover worst case")
     scope = digest([model, suite, system, ADVICE, budget.per_call])
@@ -176,6 +216,9 @@ def run(folder, *, model, suite, system, develop, unseen, regression, generate, 
                   split_hashes=[digest([(c.key, c.turns, c.focus) for c in s]) for s in splits],
                   budget=vars(budget).copy(), worst_calls=ceiling, calls=0, output_tokens=0,
                   trials={}, lessons={}, plan=[])
+    catalog = ADVICE.copy()
+    if editor is not None:
+        report["mode"] = "generated"
     save("start", report)
 
     def time_left():
@@ -184,24 +227,28 @@ def run(folder, *, model, suite, system, develop, unseen, regression, generate, 
             raise TimeoutError("Experiment deadline")
         return left
 
+    def infer(callback, messages, cap):
+        require(report["calls"] < budget.calls and
+                report["output_tokens"] + cap <= budget.output_tokens,
+                "Budget exhausted")
+        left = time_left()
+        report["calls"] += 1
+        reply, used = callback([m.copy() for m in messages], cap, left)
+        require(type(used) is int and 0 < used <= cap, "Invalid token count")
+        report["output_tokens"] += used
+        time_left()
+        require(isinstance(reply, str) and 0 < len(reply.strip()) <= 65536)
+        return reply
+
     def evaluate(name, cases, plan):
         results = {}
-        prompt = system + (("\n" + guidance(plan)) if plan else "")
+        prompt = system + (("\n" + guidance(plan, catalog)) if plan else "")
         for c in cases:
             messages = [dict(role="system", content=prompt)]
             replies = []
             for question in c.turns:
                 messages.append(dict(role="user", content=question))
-                require(report["calls"] < budget.calls and
-                        report["output_tokens"] + budget.per_call <= budget.output_tokens,
-                        "Budget exhausted")
-                left = time_left()
-                report["calls"] += 1
-                reply, used = generate([m.copy() for m in messages], budget.per_call, left)
-                require(type(used) is int and 0 < used <= budget.per_call, "Invalid token count")
-                report["output_tokens"] += used
-                time_left()
-                require(isinstance(reply, str) and 0 < len(reply.strip()) <= 65536)
+                reply = infer(generate, messages, budget.per_call)
                 replies.append(reply)
                 messages.append(dict(role="assistant", content=reply))
             checks, critical = grade(c.key, tuple(replies))
@@ -232,7 +279,18 @@ def run(folder, *, model, suite, system, develop, unseen, regression, generate, 
             dict(case=c.key, focus=c.focus, fields=base[c.key]["failed"],
                  critical=base[c.key]["critical"])
             for c in dev if base[c.key]["failed"]]
-        candidates = propose(base, dev, prior)
+        if editor is None:
+            candidates = propose(base, dev, prior)
+        else:
+            drafts = {}
+            for kind, request in editor_requests(report["failures"]):
+                draft = validate_draft(infer(editor, request, min(128, budget.per_call)))
+                require(draft.casefold() not in {v.casefold() for v in catalog.values()},
+                        "Duplicate instruction")
+                key = kind + "-" + digest(draft)[:16]
+                drafts[key] = catalog[key] = draft
+            save("drafts", drafts)
+            candidates = tuple(drafts)
         report["proposals"] = list(candidates)
         report["contrasts"] = {}
         options = []
@@ -257,7 +315,7 @@ def run(folder, *, model, suite, system, develop, unseen, regression, generate, 
             return finish("inconclusive")
         _, plan, dev_diff = max(options, key=lambda o: (o[0], -len(o[1])))
         report.update(plan=plan, development=dev_diff)
-        save("frozen", dict(plan=plan, digest=digest(guidance(plan)), scope=scope))
+        save("frozen", dict(plan=plan, digest=digest(guidance(plan, catalog)), scope=scope))
         report["tested_inputs"] = sorted(seen)
         for name, group in (("unseen", test), ("regression", fixed)):
             a = evaluate(name + "_baseline", group, [])
