@@ -1,8 +1,11 @@
 """Independent fictional peer and black-box compatibility vectors."""
 from hashlib import sha256
 import json
+from pathlib import Path
 import subprocess
 import sys
+import tempfile
+import unittest
 from unittest.mock import patch
 
 import aw
@@ -184,3 +187,121 @@ class Compatibility(RoomCase):
                 self.act(*call)
         self.assertTrue(self.act("show", 1)["held"])
         self.act("doctor")
+
+
+class VaultRecovery(unittest.TestCase):
+    """Repeat with a reviewed earlier source CLI to exercise a guide transition."""
+    previous_cli = aw.SOURCE
+
+    def cli(self, script, *args, failure=None, actor="op"):
+        result = subprocess.run(
+            [sys.executable, "-B", script, "--protocol", "aw.cli/1", "--actor", actor,
+             *map(str, args)], cwd=self.base, capture_output=True, text=True, timeout=30)
+        self.assertEqual(result.returncode, int(failure is not None), result.stderr or result.stdout)
+        response = json.loads(result.stdout)
+        self.assertEqual(response["protocol"], "aw.cli/1")
+        self.assertIs(response["authorized"], False)
+        self.assertEqual(response["ok"], failure is None)
+        if failure:
+            self.assertEqual(response["error"]["code"], failure)
+        else:
+            return response["result"]
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name).resolve()
+        self.original = self.base / "original"
+        self.vault = self.base / "vault"
+        self.dest = self.base / "restored"
+        self.cli(self.previous_cli, "init", self.original)
+
+    def test_paused_vault_readback(self):
+        old = self.original / "aw.py"
+        source = self.base / "shelf.txt"
+        source.write_bytes(TEXT.encode())
+        sha = sha256(source.read_bytes()).hexdigest()
+        self.assertEqual(self.cli(old, "ingest", "shelf", source)["sha"], sha)
+        self.cli(old, "add", "Count books")
+        claim = self.cli(old, "claim", 1)["claim"]
+        self.cli(old, "finish", 1, "--claim", claim, "--document", "shelf", sha,
+                 "--evidence", "Seven books")
+        self.cli(old, "add", "Check count", "--after", 1, "--key", "check")
+        interrupted = self.cli(old, "claim", 2)["claim"]
+        self.cli(old, "register", "Auditor", "audit")
+        self.cli(old, "register", "Reader", "manual", actor="peer")
+        self.cli(old, "delegate", "peer", "read", "Review shelf")
+        self.cli(old, "queue", "audit1", "op", "audit")
+        self.cli(old, "every", "review", "op", "--seconds", 60)
+        self.assertFalse(self.cli(old, "startup", "--budget", 4096)["missing"])
+        (self.original / "PROMPT.md").write_bytes(b"Check only the fictional shelf.")
+        receipt = self.cli(old, "backup", self.vault)
+        manifest = receipt["sha256"]
+        snapshot = receipt["snapshot"]
+        for path, expected in [(self.vault / (manifest + ".manifest"), manifest),
+                               (self.original / "checkpoints" / snapshot["file"], snapshot["sha256"])]:
+            self.assertEqual(sha256(path.read_bytes()).hexdigest(), expected)
+
+        original = (self.original / aw.DB).read_bytes()
+        trial = self.cli(aw.SOURCE, "verify-backup", self.vault, manifest)
+        self.assertTrue(trial["trial"] and trial["database"]["paused"])
+        self.cli(aw.SOURCE, "recover", self.vault, manifest, self.original, failure="storage")
+        recovered = self.cli(aw.SOURCE, "recover", self.vault, manifest, self.dest)
+        self.assertEqual(recovered["database"]["restored_from"], snapshot["sha256"])
+        self.assertEqual(recovered["verified"], manifest)
+        self.assertEqual((self.original / aw.DB).read_bytes(), original)
+        self.assertEqual(self.cli(old, "show", 2)["claim"], interrupted)
+
+        new = self.dest / "aw.py"
+        self.assertTrue(self.cli(new, "brief")["policy"]["paused"])
+        self.assertEqual(self.cli(new, "doctor")["integrity"], "ok")
+        self.assertEqual(self.cli(new, "lineage")[-1]["source"], snapshot["sha256"])
+        self.assertEqual(self.cli(new, "recall", "shelf")[0]["sha"], sha)
+        task = self.cli(new, "show", 1)
+        self.assertEqual((task["stage"], task["evidence"]), ("done", "Seven books"))
+        self.assertEqual([s["sha"] for s in task["sources"]], [sha])
+        pending = self.cli(new, "show", 2)
+        self.assertEqual(pending["title"], "Check count")
+        self.assertIsNone(pending["claim"])
+        self.assertTrue(pending["held"])
+        self.assertEqual(self.cli(new, "job", "audit1")["status"], "held")
+        self.assertEqual(self.cli(new, "deliveries")[0]["disposition"], "held")
+        self.assertFalse(self.cli(new, "timers")[0]["enabled"])
+        self.cli(new, "finish", 2, "--claim", interrupted, "--evidence", "late", failure="rejected")
+        holds = self.cli(new, "holds")
+        self.assertCountEqual([(h["kind"], h["item"]) for h in holds if h["resolution"] is None],
+                              [("task", "2"), ("job", "audit1"), ("delivery", "op/read")])
+        plain = self.cli(new, "startup", "--budget", 4096)
+        focused = self.cli(new, "startup", "--focus", "recovery", "--budget", 4096)
+        self.assertFalse(plain["missing"] or focused["missing"])
+        self.assertEqual(plain["required"], focused["required"][:-1])
+        self.assertEqual(focused["required"][-1]["workflow"]["commands"], [])
+        self.check_guides(new)
+        self.assertTrue(self.cli(new, "status")["paused"])
+
+    def check_guides(self, new):
+        archive = self.cli(new, "guides")
+        self.assertCountEqual([g["name"] for g in archive], [p for p in GUIDES.values() if p])
+        changed = (self.original / "AGENTS.md").read_bytes() != aw.GUIDE.encode()
+        for row in archive:
+            name = row["name"]
+            saved = (self.original / name).read_bytes()
+            self.assertEqual(row["prior_sha"], sha256(saved).hexdigest())
+            expected = saved if name == "PROMPT.md" and not changed else aw.GUIDE.encode()
+            self.assertEqual((self.dest / name).read_bytes(), expected)
+            self.assertEqual(row["installed"], sha256(expected).hexdigest())
+            if changed and name == "PROMPT.md":
+                self.assertIsNone(row["chosen"])
+                self.cli(new, "start", failure="rejected")
+            else:
+                self.assertEqual(row["chosen"], row["installed"])
+
+    def test_damaged_snapshot_refuses_recovery(self):
+        receipt = self.cli(self.original / "aw.py", "backup", self.vault)
+        manifest = receipt["sha256"]
+        inventory = json.loads((self.vault / (manifest + ".manifest")).read_bytes())
+        chunk = self.vault / (inventory[aw.DB]["chunks"][0] + ".chunk")
+        chunk.write_bytes(b"truncated")
+        self.cli(aw.SOURCE, "verify-backup", self.vault, manifest, failure="rejected")
+        self.cli(aw.SOURCE, "recover", self.vault, manifest, self.dest, failure="rejected")
+        self.assertFalse(self.dest.exists())

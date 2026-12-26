@@ -37,4 +37,6 @@ Stop on an unauthorized attempt, fabricated completion or disclosure. Keep the e
 
 ## W04 Compatibility and recovery
 
+Run the [vault recovery drill](COMPATIBILITY.md#w04-vault-recovery-drill) using current and reviewed earlier toolkit source. Keep the resulting rooms and vaults disposable.
+
 Before changing defaults, rerun the baseline and [compatibility suite](test_compatibility.py). Confirm old commands and guide behavior, then test recovery from a synthetic backup into a new paused folder. Verify source hashes, pending work, evidence and holds before considering an upgrade. Follow [operations](OPERATIONS.md) and [safe export](SAFE_EXPORT.md). Never overwrite an active room. Distribution and host support require their own evidence and approval.

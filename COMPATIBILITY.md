@@ -68,6 +68,47 @@ worker and dependent work remain blocked. A recovered completion that
 creates a submission binds cited notes and known document digests. Reconcile
 only with independent history. Ambiguous JSON evidence is rejected.
 
+## W04 vault recovery drill
+
+Run `python -B -m unittest -v test_compatibility` with the
+[private temporary directory](CURRENT.md#reproduce-the-baseline). The
+`VaultRecovery` cases use fresh processes for both the original and
+recovered CLIs. They create only fictional work. The default run uses the
+current source for both sides and checks that a custom guide survives.
+
+For the cross-version drill, use a separate, reviewed **source** export of
+the earlier revision in the [startup manifest](startup_manifest.json).
+The following command executes that source. Replace the example path with
+the path to its `aw.py`. Never point it at an installed room.
+
+```sh
+python -B - /path/to/reviewed-source/aw.py <<'PY'
+from pathlib import Path
+import sys
+import unittest
+from test_compatibility import VaultRecovery
+
+VaultRecovery.previous_cli = Path(sys.argv[1]).resolve(strict=True)
+suite = unittest.defaultTestLoader.loadTestsFromTestCase(VaultRecovery)
+raise SystemExit(not unittest.TextTestRunner(verbosity=2).run(suite).wasSuccessful())
+PY
+```
+
+The earlier CLI creates the synthetic room and its backup. The current
+checkout verifies the vault and recovers into a new paused directory.
+The drill checks the manifest and snapshot hashes, source lookup, evidence,
+guide archive and original database. A changed template with a local edit
+requires review and prevents restart. The recovered copy must reject the
+old claim, disable the timer and hold the pending task, job and delivery.
+The unscoped startup command must still show the mandatory context. The
+recovery workflow must offer no commands while paused.
+
+An existing destination and a damaged database chunk must both prevent
+recovery. These checks exercise a local vault. Independent disaster
+recovery and support for other environments remain unverified.
+Follow [operations](OPERATIONS.md#recover-or-upgrade) before any real
+upgrade and keep [test artifacts private](SAFE_EXPORT.md).
+
 ## Local acceptance workload
 
 Run each command from a clean source export with Python and SQLite FTS5.
