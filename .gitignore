@@ -69,3 +69,5 @@
 !/startup_manifest.json
 !/startup_protocol.py
 !/test_startup_protocol.py
+!/startup_evaluator.py
+!/test_startup_evaluator.py

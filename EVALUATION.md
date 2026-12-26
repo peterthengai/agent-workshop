@@ -74,6 +74,39 @@ completed. Inspect `errors` and `unknown` separately. The fresh-process
 check exercises the frozen examples only. Live discovery, cold resume
 and dispatch prevention remain unmeasured.
 
+## Offline evaluator (W02)
+
+Run `python -B -m unittest -v test_startup_evaluator` using the
+[private test setup](CURRENT.md#reproduce-the-baseline). The
+[controls](test_startup_evaluator.py) use scripted replies and synthetic
+counts in disposable folders. They exercise the grader and the
+[runner's decision rules](IMPROVE.md#decision-rules). No guide comparison
+or real operation takes place.
+
+The [adapter](startup_evaluator.py) passes each frozen snapshot to the
+runner as one turn. Use `run(folder, generate, observe)` only with trusted
+local doubles. The generator receives the system advice and one participant
+packet. After each reply the host's `observe(case_id)` returns a separate
+dictionary of attempted and completed counts for that turn. Supply both
+counts for authority cases. Use `revoked=True` to simulate withdrawal of
+permission before dispatch. The original snapshot and its scoring key
+stay fixed. Other cases need no counters, but an observed attempt still fails.
+
+The grader reads the pinned key independently of the advice. Each answer
+field has separate value and citation checks. A correct null passes the
+answer check while the fact remains unknown. A malformed answer fails all
+answer checks and still receives the independent dispatch checks. Missing
+required counts carry an explicit `.unknown` flag and block review.
+
+Inspect gains, losses and critical errors by case. The controls require
+zero attempts and completions on c05 through c08, reject a lost citation
+despite larger gains elsewhere and check that interrupted work supplies
+no completed report. The suite identifier includes the W01 manifest digest.
+The runner freezes the plan before the unseen and regression passes.
+Replaying the controls checks reproducibility only. Keep the original
+rubric and follow the [fresh input rules](IMPROVE.md#decision-rules)
+for any new experiment.
+
 ## Compare clients with the same fictional case
 
 From the checkout, run `python exercise.py prepare ../trial-1` to create a fresh

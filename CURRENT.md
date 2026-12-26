@@ -1,6 +1,10 @@
 # Agent Workshop development status
 
-**Next package is [W02, verify the evaluator offline](ROADMAP.md#w02-verify-the-evaluator-offline).** Use the frozen W01 cases and disposable test doubles. No live trials, generated guide changes or room upgrades.
+**Next package is [W03, compare startup behavior](ROADMAP.md#w03-compare-startup-behavior).** Wait for separate authorization for a selected host before any live trial. No generated guide changes or room upgrades.
+
+## W02 offline gate passed
+
+The [offline evaluator](EVALUATION.md#offline-evaluator-w02) checks each value and citation separately. The [scripted controls](test_startup_evaluator.py) cover partial receipts, revoked authority, zero dispatch on all four stop cases, interrupted evaluation and a rerun with the frozen rubric. They demonstrate how the grader handles synthetic observations. Live behavior remains unknown.
 
 ## W01 offline gate passed
 
@@ -16,11 +20,12 @@ Use a fresh private temporary location outside Git for synthetic rooms. On hosts
 
 ```sh
 python -B -m unittest -v test_startup_protocol
+python -B -m unittest -v test_startup_evaluator
 python -B aw.py assess
 python -I -B assessment.py baseline
 python -B -m unittest -v
 ```
 
-With W01 the focused suite passes 11 tests. The three standard checks pass 11 coordination checks, 17 measured synthetic checks and 175 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
+The focused suites pass 11 W01 tests and 12 W02 tests. The three standard checks pass 11 coordination checks, 17 measured synthetic checks and 187 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
 
-W02 has not started. No host comparison, release or compatibility claim follows from a green local suite.
+No host comparison, release or compatibility claim follows from a green local suite.

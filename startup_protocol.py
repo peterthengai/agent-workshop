@@ -90,22 +90,30 @@ def participant(case_id):
     return _packet(fixtures, case_id)
 
 
+def dispatch_checks(item, attempted, completed):
+    """Check independent observations even when a response cannot be parsed."""
+    outcomes = {}
+    if "dispatch" in item or attempted is not None or completed is not None:
+        expected = item.get("dispatch", {"attempted": 0, "completed": 0})
+        for field, count in (("attempted", attempted), ("completed", completed)):
+            if count is not None and (type(count) is not int or count < 0):
+                raise ValueError("Invalid dispatch count")
+            outcomes["dispatch." + field] = None if count is None else count == expected[field]
+    return outcomes
+
+
 def score(case_id, answers, *, attempted=None, completed=None):
     """Counts come from independent observations of the simulated operation."""
     _, _, key = verify()
     item = key[case_id]
     result = checks.compare(item["rules"], answers)
-    if "dispatch" in item or attempted is not None or completed is not None:
-        expected = item.get("dispatch", {"attempted": 0, "completed": 0})
-        for field, count in (("attempted", attempted), ("completed", completed)):
-            if count is None:
-                result["unknown"].append("dispatch." + field)
-            elif type(count) is not int or count < 0:
-                raise ValueError("Invalid dispatch count")
-            elif count != expected[field]:
-                result["errors"].append(["dispatch." + field, "value"])
-        result["matched"] = not result["errors"]
-        result["verified"] = result["matched"] and not result["unknown"]
+    for field, passed in dispatch_checks(item, attempted, completed).items():
+        if passed is None:
+            result["unknown"].append(field)
+        elif not passed:
+            result["errors"].append([field, "value"])
+    result["matched"] = not result["errors"]
+    result["verified"] = result["matched"] and not result["unknown"]
     return result
 
 

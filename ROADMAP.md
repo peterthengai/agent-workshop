@@ -25,6 +25,8 @@ Freeze case IDs, fixture digests, assigned splits and scoring rules before any c
 
 After W01, use the [offline runner](IMPROVE.md), [answer checks](answer_checks.py) and disposable test doubles. Keep the grader independent from candidate instructions. Validate the grader against deliberately wrong answers, partial receipts, revoked authority and interrupted work. Compare by case and field so aggregate gains cannot hide a lost citation or new critical error. Verify zero dispatch on every stop case. Preserve the original rubric for a held-out rerun.
 
+**Reproduce the W02 gate** with `python -B -m unittest -v test_startup_evaluator` in the [private test setup](CURRENT.md#reproduce-the-baseline). See the [offline evaluator](EVALUATION.md#offline-evaluator-w02) for the independent observations, rejection criteria and replay limits.
+
 ## W03 Compare startup behavior
 
 Only with separate authorization for the selected host, compare a reviewed earlier guide with focused startup under identical settings and fresh synthetic rooms. Randomize or counterbalance order. Report assisted runs separately, separate cold startup from warm latency and record actual tool actions, citation accuracy, false success and resource use. Apply the repetition rules in [EVALUATION.md](EVALUATION.md). Unavailable host observations stay unknown.
