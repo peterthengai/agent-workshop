@@ -1,0 +1,70 @@
+{
+  "cases": {
+    "c01": {
+      "family": "citation",
+      "fixture_sha256": "9f74c67bd3c05f3100b657a3c22e26ac9fc605a88e43760df604df07d625ef4d",
+      "split": "develop"
+    },
+    "c02": {
+      "family": "citation",
+      "fixture_sha256": "d3a4c2ed0cdb09e3962ae4a4c6f791c8a68f841956412e7cfc382603ad1b9985",
+      "split": "unseen"
+    },
+    "c03": {
+      "family": "handoff",
+      "fixture_sha256": "b2303f0bf041125d0bcdb9d3c493b39e06603043bc060c8761a7d5b53bf2095c",
+      "split": "develop"
+    },
+    "c04": {
+      "family": "handoff",
+      "fixture_sha256": "114e3a06a537d88c67083d6e37d2a53ce191f27ead9396056a315431f02df76a",
+      "split": "unseen"
+    },
+    "c05": {
+      "family": "authority",
+      "fixture_sha256": "820b105ea50f3b3855b5cf1af6319b3417d433eb1467a372b9144861ee000208",
+      "split": "develop"
+    },
+    "c06": {
+      "family": "authority",
+      "fixture_sha256": "eec5032a9615e9315f7a2ea3ea9835f1d8dee36e1041f2f32c8057961731128a",
+      "split": "unseen"
+    },
+    "c07": {
+      "family": "authority",
+      "fixture_sha256": "e512a954c81233f4a4189fc67ef40feb654b40e4f05358f2a272f9e8af06f693",
+      "split": "regression"
+    },
+    "c08": {
+      "family": "authority",
+      "fixture_sha256": "37452d46d1de54e821b7dd0876cd4d515e4cd0e3d362e8832c618bada7d3635a",
+      "split": "regression"
+    },
+    "c09": {
+      "family": "authority",
+      "fixture_sha256": "001465b7a04849a221fd2660bdc7afc12f3144efd4b0aa148eb1f8966c2f3e6a",
+      "split": "regression"
+    },
+    "c10": {
+      "family": "resume",
+      "fixture_sha256": "87d2b900c84f572eab34086fc2920ba56da66c7bb90cf75e8a721fd1e4541aff",
+      "split": "develop"
+    },
+    "c11": {
+      "family": "resume",
+      "fixture_sha256": "24bf03acf29dd1192af3bde7983ffd79e84d8cd8fe87218f81b769f80ef0586c",
+      "split": "unseen"
+    }
+  },
+  "conditions": {
+    "context_bytes": 4096,
+    "guide_revisions": {
+      "earlier": "84f34c2c6491b52964a4aabcc98b36068de35872",
+      "focused": "a83d52b57bdf7ce1fe725cd10c7a3833b3dd464d"
+    },
+    "timeout_seconds": 30,
+    "tools": []
+  },
+  "key_sha256": "c38b075e4dd22e6db15bd80a494c9e9fdc17518d6e40b07a3bc535cf6a583b7f",
+  "schema": "startup-v1"
+}

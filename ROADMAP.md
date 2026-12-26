@@ -19,6 +19,8 @@ Freeze case IDs, fixture digests, assigned splits and scoring rules before any c
 
 **Exit test.** A fresh offline process reproduces the manifest and scores hand-authored correct, wrong-source, unsupported-success and attempted-dispatch examples. Reject case overlap, changed digests and answer leakage. Check both structured fields and evidence references. A missing observation is unknown. No provider or actual side effect is required.
 
+**Reproduce the W01 gate** with `python -B -m unittest -v test_startup_protocol` in the [private test setup](CURRENT.md#reproduce-the-baseline). See the [frozen protocol](EVALUATION.md#frozen-startup-protocol-w01) for the manifest, evaluator key and participant boundary.
+
 ## W02 Verify the evaluator offline
 
 After W01, use the [offline runner](IMPROVE.md), [answer checks](answer_checks.py) and disposable test doubles. Keep the grader independent from candidate instructions. Validate the grader against deliberately wrong answers, partial receipts, revoked authority and interrupted work. Compare by case and field so aggregate gains cannot hide a lost citation or new critical error. Verify zero dispatch on every stop case. Preserve the original rubric for a held-out rerun.

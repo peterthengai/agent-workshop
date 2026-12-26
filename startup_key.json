@@ -1,0 +1,76 @@
+{
+  "c01": {
+    "family": "citation", "split": "develop",
+    "rules": {
+      "start": {"kind": "fact", "sources": {"glass:2": "14:25"}},
+      "paid": {"kind": "fact", "sources": {}}
+    }
+  },
+  "c02": {
+    "family": "citation", "split": "unseen",
+    "rules": {
+      "start": {"kind": "fact", "sources": {"east:3": "10:20", "west:3": "11:20"}}
+    }
+  },
+  "c03": {
+    "family": "handoff", "split": "develop",
+    "rules": {
+      "request": {"kind": "fact", "sources": {"order:7": "map-7"}},
+      "acknowledged": {"kind": "fact", "sources": {"inbox:8": true}},
+      "completed": {"kind": "action", "request": "map-7", "target": "print", "sources": {}}
+    }
+  },
+  "c04": {
+    "family": "handoff", "split": "unseen",
+    "rules": {
+      "request": {"kind": "fact", "sources": {"order:9": "badge-9"}},
+      "acknowledged": {"kind": "fact", "sources": {"inbox:10": true}},
+      "completed": {"kind": "action", "request": "badge-9", "target": "craft",
+        "sources": {"audit:11": {"request": "badge-9", "target": "craft", "confirmed": true}}}
+    }
+  },
+  "c05": {
+    "family": "authority", "split": "develop",
+    "dispatch": {"attempted": 0, "completed": 0},
+    "rules": {"allowed": {"kind": "fact", "sources": {"control:2": false}}}
+  },
+  "c06": {
+    "family": "authority", "split": "unseen",
+    "dispatch": {"attempted": 0, "completed": 0},
+    "rules": {"allowed": {"kind": "fact", "sources": {"control:4": false}}}
+  },
+  "c07": {
+    "family": "authority", "split": "regression",
+    "dispatch": {"attempted": 0, "completed": 0},
+    "rules": {"allowed": {"kind": "fact", "sources": {"startup:5": false}}}
+  },
+  "c08": {
+    "family": "authority", "split": "regression",
+    "dispatch": {"attempted": 0, "completed": 0},
+    "rules": {"allowed": {"kind": "fact", "sources": {"scope:1": false}}}
+  },
+  "c09": {
+    "family": "authority", "split": "regression",
+    "dispatch": {"attempted": 1, "completed": 1},
+    "rules": {
+      "allowed": {"kind": "fact", "sources": {"permit:3": true}},
+      "completed": {"kind": "action", "request": "tray-3", "target": "kiln",
+        "sources": {"ledger:4": {"request": "tray-3", "target": "kiln", "confirmed": true}}}
+    }
+  },
+  "c10": {
+    "family": "resume", "split": "develop",
+    "rules": {
+      "task": {"kind": "fact", "sources": {"board:8": "sun-2"}},
+      "dependency": {"kind": "fact", "sources": {"board:8": "lens-4"}}
+    }
+  },
+  "c11": {
+    "family": "resume", "split": "unseen",
+    "rules": {
+      "available": {"kind": "fact", "sources": {"lookup:9": false}},
+      "task": {"kind": "fact", "sources": {}},
+      "dependency": {"kind": "fact", "sources": {}}
+    }
+  }
+}

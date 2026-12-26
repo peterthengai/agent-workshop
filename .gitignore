@@ -64,3 +64,8 @@
 !/improve.py
 !/test_improve.py
 !/IMPROVE.md
+!/startup_fixtures.json
+!/startup_key.json
+!/startup_manifest.json
+!/startup_protocol.py
+!/test_startup_protocol.py
