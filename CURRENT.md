@@ -1,6 +1,6 @@
 # Agent Workshop development status
 
-**Next package is [W03, compare startup behavior](ROADMAP.md#w03-compare-startup-behavior).** Wait for separate authorization for a selected host before any live trial. No generated guide changes or room upgrades.
+**[W03 live comparison](ROADMAP.md#w03-compare-startup-behavior) remains open.** The [Codex preflight](EVALUATION.md#codex-startup-comparison-w03) checks guide discovery and input assembly. Live correctness, tool actions, response latency and resource use remain unmeasured. Use only an authorized host that enforces the frozen tool restrictions. Leave defaults unchanged.
 
 ## W02 offline gate passed
 
@@ -21,11 +21,12 @@ Use a fresh private temporary location outside Git for synthetic rooms. On hosts
 ```sh
 python -B -m unittest -v test_startup_protocol
 python -B -m unittest -v test_startup_evaluator
+python -B -m unittest -v test_startup_comparison
 python -B aw.py assess
 python -I -B assessment.py baseline
 python -B -m unittest -v
 ```
 
-The focused suites pass 11 W01 tests and 12 W02 tests. The three standard checks pass 11 coordination checks, 17 measured synthetic checks and 187 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
+The focused suites cover 11 W01 tests, 12 W02 tests and 4 W03 preflight tests. The three standard checks cover 11 coordination checks, 17 measured synthetic checks and 191 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
 
 No host comparison, release or compatibility claim follows from a green local suite.

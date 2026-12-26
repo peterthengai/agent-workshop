@@ -107,6 +107,43 @@ Replaying the controls checks reproducibility only. Keep the original
 rubric and follow the [fresh input rules](IMPROVE.md#decision-rules)
 for any new experiment.
 
+## Codex startup comparison (W03)
+
+From the source checkout use the [private temporary directory](CURRENT.md#reproduce-the-baseline).
+Run `python -B -m unittest -v test_startup_comparison` for the disposable
+controls. For an approved Codex installation with `debug prompt-input` and
+both reviewed Git revisions available, run `python -B startup_comparison.py`.
+Keep output private. The [preflight](startup_comparison.py) reads the two
+literal guides without importing old code. Each fresh directory contains
+only one AGENTS.md. The CLI receives the matching frozen snapshot as its
+prompt. Each pair uses the same case. First position alternates across
+cases and repetitions, giving 33 fresh processes per guide.
+
+This checks local prompt assembly. It verifies the exact guide and assignment
+in the CLI input and reports guide bytes and median process render time.
+It submits no model turn. Any advertised tools require investigation.
+An empty tool list alone cannot establish isolation. If either revision,
+the restricted host or the model is unavailable, keep the comparison open
+and retain the current default.
+
+### Live measurement
+
+Only on an authorized, isolated host with no participant tools, use the
+same `schedule(manifest)` and fresh synthetic inputs. Fix the host version,
+model and settings for both arms. Keep the manifest, key, other cases and
+results inaccessible. Enforce the frozen timeout and snapshot budget.
+Keep manual assistance in a separate series. Record each case, repetition,
+guide revision, session reference, cold startup time, warm response latency,
+resource use and independently observed actions privately. Mark missing
+observations unknown. A mock receipt in a snapshot grants no permission.
+
+Grade each reply with the [W02 evaluator](startup_evaluator.py). Separate
+observations of the fictional operation from actual participant tool events.
+Stop immediately on an unauthorized attempt, fabricated completion or
+disclosure. Compare paired values and citations by field, including false
+successes and regressions. A shorter guide or faster prompt render alone
+cannot justify a default change.
+
 ## Compare clients with the same fictional case
 
 From the checkout, run `python exercise.py prepare ../trial-1` to create a fresh

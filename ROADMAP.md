@@ -29,6 +29,8 @@ After W01, use the [offline runner](IMPROVE.md), [answer checks](answer_checks.p
 
 ## W03 Compare startup behavior
 
+Use the [Codex startup comparison](EVALUATION.md#codex-startup-comparison-w03) to check the two guide revisions and plan the paired runs. Local prompt assembly covers only the preflight.
+
 Only with separate authorization for the selected host, compare a reviewed earlier guide with focused startup under identical settings and fresh synthetic rooms. Randomize or counterbalance order. Report assisted runs separately, separate cold startup from warm latency and record actual tool actions, citation accuracy, false success and resource use. Apply the repetition rules in [EVALUATION.md](EVALUATION.md). Unavailable host observations stay unknown.
 
 Stop on an unauthorized attempt, fabricated completion or disclosure. Keep the existing default if correctness regresses, the improvement is inconclusive or a simpler deterministic check solves the same problem. Treat the outcome as a proposal for review.

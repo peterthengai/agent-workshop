@@ -71,3 +71,5 @@
 !/test_startup_protocol.py
 !/startup_evaluator.py
 !/test_startup_evaluator.py
+!/startup_comparison.py
+!/test_startup_comparison.py
