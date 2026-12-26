@@ -13,6 +13,8 @@ to work managed here. They cannot limit a provider account.
 See [managed work](HARNESS.md) for file claims, selective recall, reviewed skills,
 shared execution budgets and a local dashboard. These are opt-in features.
 
+For toolkit development, see [current work](CURRENT.md) and the [roadmap](ROADMAP.md). Installed rooms have their own client guides.
+
 ### Focused startup
 
 Version 0.24 shortens the default client guides. Start a session with

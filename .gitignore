@@ -1,6 +1,9 @@
 *
 !/.gitignore
 !/README.md
+!/AGENTS.md
+!/CURRENT.md
+!/ROADMAP.md
 !/aw.py
 !/test_aw.py
 !/EVALUATION.md
