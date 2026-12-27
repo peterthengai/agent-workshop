@@ -154,6 +154,37 @@ class Compatibility(RoomCase):
             with self.assertRaises(ValueError):
                 provider_io.render({"payload": body, "digest": digest(body)})
 
+    def legacy_windows_room(self, template):
+        self.room = self.base / "legacy"
+        with patch.object(aw, "GUIDE", template.replace("\n", "\r\n")):
+            aw.init(self.room)
+        custom = b"Keep these instructions.  \r\nSecond line.\n"
+        (self.room / "PROMPT.md").write_bytes(custom)
+        return custom
+
+    def test_windows_template_preserves_custom_guide(self):
+        custom = self.legacy_windows_room(aw.GUIDE)
+        original = self.room
+        self.restore()
+        for row in self.act("guides"):
+            name = row["name"]
+            prior = (original / name).read_bytes()
+            expected = custom if name == "PROMPT.md" else aw.GUIDE.encode()
+            self.assertEqual(row["prior_sha"], sha256(prior).hexdigest())
+            self.assertEqual((self.room / name).read_bytes(), expected)
+            self.assertEqual(row["installed"], sha256(expected).hexdigest())
+            self.assertEqual(row["chosen"], row["installed"])
+        self.act("start")
+
+    def test_windows_template_change_requires_review(self):
+        custom = self.legacy_windows_room(aw.GUIDE + " ")
+        self.restore()
+        pending = [row for row in self.act("guides") if row["chosen"] is None]
+        self.assertEqual([row["name"] for row in pending], ["PROMPT.md"])
+        self.assertEqual(pending[0]["prior_sha"], sha256(custom).hexdigest())
+        with self.assertRaises(ValueError):
+            self.act("start")
+
     def test_restored_late_report_never_releases_work(self):
         src = self.source()
         self.act("add", "Count", "--consequential", "--resource", "desk")
@@ -282,7 +313,9 @@ class VaultRecovery(unittest.TestCase):
     def check_guides(self, new):
         archive = self.cli(new, "guides")
         self.assertCountEqual([g["name"] for g in archive], [p for p in GUIDES.values() if p])
-        changed = (self.original / "AGENTS.md").read_bytes() != aw.GUIDE.encode()
+        template = aw.GUIDE.encode()
+        changed = (self.original / "AGENTS.md").read_bytes() not in (
+            template, template.replace(b"\n", b"\r\n"))
         for row in archive:
             name = row["name"]
             saved = (self.original / name).read_bytes()

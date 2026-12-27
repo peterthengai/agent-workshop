@@ -96,7 +96,7 @@ def init(root):
         shutil.copyfile(SOURCE.with_name(module), root / module)
     (root / ".github").mkdir()
     for name in ("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", "PROMPT.md"):
-        (root / name).write_text(GUIDE, encoding="utf-8")
+        (root / name).write_bytes(GUIDE.encode("utf-8"))
     with closing(sqlite3.connect(root / DB)) as con:
         con.executescript(SCHEMA + engine.SCHEMA + evidence.SCHEMA + dispatch.SCHEMA + evidence.LINKS
                           + lifecycle.SCHEMA + recovery.SCHEMA + objectives.SCHEMA + contextual.SCHEMA

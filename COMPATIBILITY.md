@@ -103,6 +103,12 @@ old claim, disable the timer and hold the pending task, job and delivery.
 The unscoped startup command must still show the mandatory context. The
 recovery workflow must offer no commands while paused.
 
+New rooms write UTF-8 guides with LF on every platform. When checking the
+previous default hash, recovery also accepts the exact CRLF rendering of
+the generated template used by older Windows installations. Custom guide
+bytes, archived hashes and vault checksums stay unchanged. Even a one-space
+template change still requires review when a custom guide is present.
+
 An existing destination and a damaged database chunk must both prevent
 recovery. These checks exercise a local vault. Independent disaster
 recovery and support for other environments remain unverified.

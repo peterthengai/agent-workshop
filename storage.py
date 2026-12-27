@@ -91,8 +91,9 @@ def transition(db, root, a, version):
         choice = None
         if sha(raw) in default or sha(raw) == proposed:
             choice = proposed
-        elif proposed in default:
-            # An unchanged template permits exact restoration of custom text.
+        elif proposed in default or sha(current[name].replace(b"\n", b"\r\n")) in default:
+            # Older Windows installs hashed the generated template with CRLF.
+            # Compare only that variant of the new template. Preserve custom bytes.
             (root / name).write_bytes(raw)
             require(checked(root / name) == raw, "Guide readback failed")
             choice = sha(raw)

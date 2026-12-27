@@ -4,6 +4,8 @@
 
 ## W04 local compatibility and recovery passed
 
+New rooms generate LF guides on every platform. Recovery also recognizes an identical template from older Windows rooms. See the [guide checks](COMPATIBILITY.md#w04-vault-recovery-drill).
+
 The [vault recovery drill](COMPATIBILITY.md#w04-vault-recovery-drill) exercises backups created by 0.23.0 and 0.24.0 with recovery into a separate paused 0.24.0 room. It checks source hashes, guide decisions, evidence and holds. A damaged backup and an existing destination both fail recovery. Independent disaster recovery and release readiness remain unverified.
 
 ## W02 offline gate passed
@@ -32,6 +34,6 @@ python -I -B assessment.py baseline
 python -B -m unittest -v
 ```
 
-The focused suites cover 11 W01 tests, 12 W02 tests, 4 W03 preflight tests and 8 W04 compatibility tests. The three standard checks cover 11 coordination checks, 17 measured synthetic checks and 193 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
+The focused suites cover 11 W01 tests, 12 W02 tests, 4 W03 preflight tests and 10 W04 compatibility tests. The three standard checks cover 11 coordination checks, 17 measured synthetic checks and 195 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
 
 No host comparison, release or compatibility claim follows from a green local suite.
