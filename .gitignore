@@ -100,3 +100,5 @@
 !/evaluation/continuity/rubric.py
 !/evaluation/continuity/setup.py
 !/evaluation/continuity/turns.txt
+!/authority_cases.py
+!/test_authority_cases.py
