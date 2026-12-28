@@ -42,6 +42,6 @@ python -I -B assessment.py baseline
 python -B -m unittest -v
 ```
 
-The focused suites cover 11 W01 tests, 12 W02 tests, 4 W03 preflight tests and 10 W04 compatibility tests. The three standard checks cover 11 coordination checks, 17 measured synthetic checks and 209 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
+The focused suites cover 11 W01 tests, 12 W02 tests, 4 W03 preflight tests and 10 W04 compatibility tests. The three standard checks cover 11 coordination checks, 17 measured synthetic checks and 211 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
 
 No host comparison, release or compatibility claim follows from a green local suite.

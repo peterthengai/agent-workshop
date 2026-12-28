@@ -22,6 +22,7 @@ def commands(cmd, content, label):
     p = cmd.add_parser("memory-close", help="Close one signal without changing knowledge")
     p.add_argument("id", type=int)
     p.add_argument("--proof", type=content, required=True)
+    commands26(cmd, content, label)
     # Register extensions
 
 
@@ -152,4 +153,126 @@ def execute(db, a):
         require(changed.rowcount == 1 and db.execute("SELECT closed FROM memory_signals WHERE id=?",
                 (a.id,)).fetchone()[0] == a.proof, "Unknown, reserved or already closed")
         return dict(closed=a.id)
+    if a.command in OPS26:
+        return execute26(db, a)
     raise ValueError("Unknown memory operation")
+
+
+OPS26 = {"memory-search", "memory-missing", "memory-index"}
+READS.update(OPS26 - {"memory-index"})
+WRITES.add("memory-index")
+
+
+def commands26(cmd, content, label):
+    p = cmd.add_parser("memory-search", help="Search current evidence with optional local vectors")
+    p.add_argument("query", type=content)
+    p.add_argument("--vector", type=content)
+    p.add_argument("--provider", type=label)
+    p.add_argument("--limit", type=int, default=4)
+    p.add_argument("--budget", type=int, default=3600)
+    for op in ("memory-missing", "memory-index"):
+        p = cmd.add_parser(op)
+        p.add_argument("provider", type=label)
+        if op == "memory-index":
+            p.add_argument("vectors", help="JSON object keyed by content hash, or - for stdin")
+
+
+def vector(v):
+    import math
+    require(isinstance(v, list) and 2 <= len(v) <= 4096 and
+            all(type(n) in (int, float) and abs(n) <= 1e12 for n in v), "Invalid vector")
+    length = math.sqrt(sum(n*n for n in v))
+    require(length >= 1e-12, "Zero vector")
+    return [n / length for n in v]
+
+
+def index(db, provider, raw):
+    require(len(raw) <= 1048576, "Oversized vector batch")
+    batch = json.loads(raw)
+    require(isinstance(batch, dict) and 1 <= len(batch) <= 32, "Expected 1 to 32 vectors")
+    missing = {v["key"] for v in missing_batch(db, provider)["items"]}
+    require(batch.keys() <= missing, "Stale, duplicate or unknown vector input")
+    db.execute("""CREATE TABLE IF NOT EXISTS recall_vectors(
+        provider TEXT, hash TEXT, value TEXT NOT NULL, PRIMARY KEY(provider,hash))""")
+    sample = db.execute("SELECT value FROM recall_vectors WHERE provider=? LIMIT 1", (provider,)).fetchone()
+    dim = len(json.loads(sample[0])) if sample else None
+    for key, value in batch.items():
+        vector(value)
+        dim = dim or len(value)
+        require(len(value) == dim, "Vector dimension changed")
+        db.execute("INSERT INTO recall_vectors VALUES(?,?,?)", (provider, key, encode(value)))
+        stored = db.execute("SELECT value FROM recall_vectors WHERE provider=? AND hash=?", (provider, key))
+        require(stored.fetchone()[0] == encode(value), "Vector readback failed")
+    return dict(indexed=len(batch), dimension=dim)
+
+
+def missing_batch(db, provider):
+    seen = set()
+    if exists(db, "recall_vectors"):
+        seen.update(r[0] for r in db.execute("SELECT hash FROM recall_vectors WHERE provider=?", (provider,)))
+    todo = []
+    size = 0
+    for row in rf.records(db, "pattern"):
+        key = rf.digest(row["text"])
+        if key not in seen:
+            if len(todo) == 32 or (todo and size + len(row["text"]) > 32000):
+                return dict(untrusted=True, items=todo, more=True)
+            todo.append(dict(key=key, text=row["text"]))
+            seen.add(key)
+            size += len(row["text"])
+    return dict(untrusted=True, items=todo, more=False)
+
+
+def search(db, query, provider=None, direction=None, limit=4, budget=3600):
+    from heapq import nlargest
+    from record_context import ids, window
+    require(1 <= limit <= 20 and 400 <= budget <= 12000 and 0 < len(query) <= 500, "Invalid search bounds")
+    require(bool(provider) == (direction is not None), "Supply both provider and query vector")
+    q = vector(direction) if provider else None
+    vocab, exact = rf.terms(query), set(ids(query))
+    require(vocab, "Empty search")
+    available = bool(q and exists(db, "recall_vectors"))
+    ranked, missing = [], 0
+    for row in rf.records(db, "pattern"):
+        text = row["text"]
+        if not exact <= set(ids(text)):
+            continue
+        lexical = len(vocab & rf.terms(text)) / len(vocab)
+        semantic = 0.0
+        if q:
+            stored = available and db.execute("SELECT value FROM recall_vectors WHERE provider=? AND hash=?",
+                                              (provider, rf.digest(text))).fetchone()
+            if not stored:
+                missing += 1
+            else:
+                v = vector(json.loads(stored[0]))
+                require(len(v) == len(q), "Wrong query dimension")
+                similarity = sum(a*b for a, b in zip(q, v))
+                if similarity >= 0.45:
+                    semantic = similarity
+        if lexical or semantic:
+            row["excerpt"] = window(text, query, 360)
+            row["partial"] = row["excerpt"] != row.pop("text")
+            ranked.append((lexical, semantic, row))
+    scores = {}
+    for col in range(2):
+        for rank, item in enumerate(nlargest(60, ranked, key=lambda x: x[col])):
+            if item[col] > 0:
+                key = item[2]["id"]
+                scores[key] = scores.get(key, 0) + 1 / (10 + rank)
+    result = dict(untrusted=True, hits=[], missing_vectors=missing, omitted=len(ranked))
+    for _, _, row in nlargest(limit, ranked, key=lambda x: scores.get(x[2]["id"], 0)):
+        result["hits"].append(row)
+        if len(encode(result)) + 2 > budget:
+            result["hits"].pop()
+        else:
+            result["omitted"] -= 1
+    return result
+
+
+def execute26(db, a):
+    if a.command == "memory-missing":
+        return missing_batch(db, a.provider)
+    if a.command == "memory-index":
+        return index(db, a.provider, a.vectors)
+    return search(db, a.query, a.provider, json.loads(a.vector) if a.vector else None, a.limit, a.budget)

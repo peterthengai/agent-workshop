@@ -30,7 +30,7 @@ import reflection
 import recall
 from functools import lru_cache
 
-VERSION = "0.25.0"
+VERSION = "0.26.0"
 SOURCE = Path(__file__).resolve()
 DB = "work.sqlite3"
 SCHEMA = """
@@ -463,6 +463,8 @@ if __name__ == "__main__":
         args = parser().parse_args(sys.argv[1:])
         if args.command == "reflect-save" and args.proposal == "-":
             args.proposal = sys.stdin.buffer.read(24001).decode("utf-8")
+        if args.command == "memory-index" and args.vectors == "-":
+            args.vectors = sys.stdin.buffer.read(1048577).decode("utf-8")
         output = execute_parsed(SOURCE.parent, args)
         if isinstance(output, str):
             print(output)

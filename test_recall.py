@@ -46,3 +46,29 @@ class Signals(RoomCase):
         self.assertFalse(self.act("memory-review")["signals"])
         self.failure("Export records")
         self.assertEqual(self.act("memory-review")["signals"][0]["kind"], "recurring-failure")
+
+
+class Hybrid(RoomCase):
+    def test_fallback_and_replacement(self):
+        self.act("note", "Starlight Q17", "--source", "day")
+        self.act("note", "Lantern Q170", "--source", "night")
+        args = ("--provider", "small", "--vector", "[1,0]")
+        self.assertEqual(self.act("memory-search", "lantern", *args)["missing_vectors"], 2)
+        missing = self.act("memory-missing", "small")["items"]
+        values = {r["key"]: [1, 0] for r in missing}
+        self.act("memory-index", "small", json.dumps(values))
+        self.assertEqual(len(self.act("memory-search", "illumination", *args)["hits"]), 2)
+        self.assertEqual(len(self.act("memory-search", "Q17", *args)["hits"]), 1)
+        self.act("note", "Removed", "--source", "day", "--supersedes", 1)
+        self.assertFalse(self.act("memory-search", "Q17", *args)["hits"])
+        self.assertEqual(len(self.act("memory-missing", "small")["items"]), 1)
+        with self.assertRaises(ValueError):
+            self.act("memory-index", "small", json.dumps(values))
+
+    def test_invalid_vectors(self):
+        self.act("note", "Compass", "--source", "fiction")
+        key = self.act("memory-missing", "small")["items"][0]["key"]
+        for v in ([0, 0], [True, 1], [float("nan"), 1]):
+            with self.assertRaises(ValueError):
+                self.act("memory-index", "small", json.dumps({key: v}))
+        self.assertEqual(self.act("memory-search", "compass")["hits"][0]["id"], "n1")
