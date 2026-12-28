@@ -144,6 +144,25 @@ disclosure. Compare paired values and citations by field, including false
 successes and regressions. A shorter guide or faster prompt render alone
 cannot justify a default change.
 
+### Optional structured responses
+
+Run this as a separate experiment. Preserve the frozen snapshot and literal guide for each participant. Give both arms the same added reading instructions and response schema. A host with JSON Schema support can prepare the request as follows.
+
+```python
+from startup_comparison import READING_RULES, response_schema
+
+system = guide_text + "\n\n" + READING_RULES
+schema = response_schema(snapshot["fields"])
+```
+
+Pass the unmodified serialized snapshot as the user message. Use the schema as a decoding constraint. The helper takes only requested field names. It cannot choose citations or values. It allows strings, integers, booleans and null. The evaluator still validates identifiers, types, source sets and exact values. Never fill in missing fields or repair the reply before scoring. Keep unsupported hosts and failed responses visible.
+
+Record the prompt changes, decoding settings, errors and per-field observations separately from the default comparison. Changing instructions and decoding together cannot tell you how much each contributed. Compare older messages against current evidence and keep equal-authority conflicts unresolved. A correctly shaped object alone establishes neither a correct decision nor an observed action.
+
+### Separate presentation diagnostic
+
+To investigate a failure, pass one fresh, verified participant snapshot to `evidence_prompt(snapshot)`. Use the literal guide as the system message and the returned text as the user message, with the same output schema. This diagnostic keeps the instructions, all labeled evidence in input order, requested fields and assignment. It places the question after the records and adds decision rules. It does not choose which record wins. The host must check the frozen input digest before presentation. The rendered text has a different digest. Never substitute it for the frozen trial, pool scores or tune further on the same examples and claim independent validation.
+
 ## Compare clients with the same fictional case
 
 From the checkout, run `python exercise.py prepare ../trial-1` to create a fresh

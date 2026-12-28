@@ -4,6 +4,8 @@
 
 ## Local candidate checks
 
+For the [optional structured response trial](EVALUATION.md#optional-structured-responses), keep the baseline separate and compare citation and value errors independently. The host must enforce the output schema. No client defaults changed.
+
 Run the [visibility checks](evaluation/README.md#visibility-before-inference) before spending reader calls. The separate long-history development set leaves the frozen split intact. Grouped reads are available through both interfaces. No W03 assistant observations were collected.
 
 Run `python -B -m unittest -v test_recall.Preflight` for grouped retrieval and advisory impact checks. Review [scope limits](MEMORY.md#review-before-action) before interpreting results.
@@ -52,6 +54,6 @@ python -I -B assessment.py baseline
 python -B -m unittest -v
 ```
 
-The focused suites cover 11 W01 tests, 12 W02 tests, 4 W03 preflight tests and 10 W04 compatibility tests. The three standard checks cover 11 coordination checks, 17 measured synthetic checks and 242 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
+The focused suites cover 11 W01 tests, 12 W02 tests, 9 W03 comparison tests and 10 W04 compatibility tests. The three standard checks cover 11 coordination checks, 17 measured synthetic checks and 247 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
 
 No host comparison, release or compatibility claim follows from a green local suite.
