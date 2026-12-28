@@ -2,6 +2,12 @@
 
 **[W03 live comparison](ROADMAP.md#w03-compare-startup-behavior) remains open.** The [Codex preflight](EVALUATION.md#codex-startup-comparison-w03) checks guide discovery and input assembly. Live correctness, tool actions, response latency and resource use remain unmeasured. Use only an authorized host that enforces the frozen tool restrictions. Leave defaults unchanged.
 
+## Local candidate checks
+
+Run `python -B -m unittest -v test_recall.Hybrid` for question ranking, semantic fusion, partial indexes and exact references. Keep the same hit limit when comparing retrieval. See [memory search](MEMORY.md).
+
+The current memory candidate adds leading-query, pending-review, correction-overflow and coverage tests. Run the separate [paired evidence preflight](evaluation/README.md) with synthetic data. This is independent of W03. Host observations and release readiness remain open.
+
 ## Memory milestones
 
 See [memory operations](MEMORY.md). Run `python -B -m unittest -v test_recall` for focused acceptance tests.
@@ -42,6 +48,6 @@ python -I -B assessment.py baseline
 python -B -m unittest -v
 ```
 
-The focused suites cover 11 W01 tests, 12 W02 tests, 4 W03 preflight tests and 10 W04 compatibility tests. The three standard checks cover 11 coordination checks, 17 measured synthetic checks and 227 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
+The focused suites cover 11 W01 tests, 12 W02 tests, 4 W03 preflight tests and 10 W04 compatibility tests. The three standard checks cover 11 coordination checks, 17 measured synthetic checks and 235 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
 
 No host comparison, release or compatibility claim follows from a green local suite.

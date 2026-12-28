@@ -49,6 +49,37 @@ class Signals(RoomCase):
 
 
 class Hybrid(RoomCase):
+    def test_question_words_do_not_displace_topic(self):
+        for text in ("What is the time?", "The door is open", "Oxygen levels"):
+            self.act("note", text, "--source", "log")
+        query = ("memory-search", "What is the oxygen reading?")
+        self.assertEqual(self.act(*query, "--limit", 1)["hits"][0]["id"], "n3")
+        result = self.act(*query, "--limit", 3)
+        self.assertEqual([h["id"] for h in result["hits"]], ["n3", "n1", "n2"])
+        self.assertEqual(self.act("memory-search", "is the")["hits"][0]["id"], "n1")
+        self.assertFalse(self.act("memory-search", "xylophone")["hits"])
+
+    def test_weak_overlap_does_not_double_vote(self):
+        for text in ("The clock is ticking", "The sky is blue", "Coach leaves at noon"):
+            self.act("note", text, "--source", "log")
+        items = self.act("memory-missing", "small")["items"]
+        values = {r["key"]: [1, 0] if r["text"].startswith("Coach") else [3, 4] for r in items}
+        self.act("memory-index", "small", json.dumps(values))
+        query = ("memory-search", "When is the bus?", "--provider", "small", "--vector", "[1,0]")
+        for limit in (1, 3):
+            self.assertEqual(self.act(*query, "--limit", limit)["hits"][0]["id"], "n3")
+
+    def test_unique_overlap_and_missing_vector(self):
+        for text in ("The seal broke", "A seal is intact", "No inspection"):
+            self.act("note", text, "--source", "log")
+        items = self.act("memory-missing", "small")["items"]
+        values = {r["key"]: [1, 0] for r in items if "seal" not in r["text"]}
+        self.act("memory-index", "small", json.dumps(values))
+        result = self.act("memory-search", "Is inspection complete?", "--provider", "small",
+                          "--vector", "[1,0]", "--limit", 2)
+        self.assertEqual(result["missing_vectors"], 2)
+        self.assertEqual([r["id"] for r in result["hits"]], ["n3", "n2"])
+
     def test_fallback_and_replacement(self):
         self.act("note", "Starlight Q17", "--source", "day")
         self.act("note", "Lantern Q170", "--source", "night")
@@ -111,6 +142,75 @@ class Temporal(RoomCase):
 
 
 class Consolidation(RoomCase):
+    def test_leading_question(self):
+        for ref, page in (("F8", 87), ("F8", 44), ("F8", 87), ("F80", 62)):
+            self.act("note", json.dumps(dict(ref=ref, facts=dict(page=page, volume=30))), "--source", "log")
+        for q in ("F8", "F8 page", "F8 page 87", "F8 44"):
+            out = self.act("memory-summary", q)
+            fields = {f["field"]: f for f in out["fields"]}
+            self.assertIsNone(fields["page"]["value"])
+            self.assertTrue(fields["page"]["conflict"])
+            self.assertIn("n2", fields["page"]["refs"])
+            self.assertEqual(fields["volume"]["value"], 30)
+            self.assertEqual({f["ref"] for f in fields.values()}, {"F8"})
+        self.act("note", "withdrawn", "--source", "test", "--supersedes", 2)
+        self.assertEqual(self.act("memory-summary", "F8 87")["fields"][0]["value"], 87)
+        self.assertFalse(self.act("memory-summary", "F8 44")["fields"])
+
+    def test_reconsider_coalesces_without_changing_reserved_evidence(self):
+        self.test_reconsider()
+        for i in range(10):
+            latest = self.act("note", f"Canal change {i}", "--source", "test")["note"]
+        items = self.act("memory-review")["signals"]
+        self.assertEqual(len(items), 1)
+        self.assertIn(f"n{latest}", items[0]["refs"])
+        first = self.act("memory-pick", "run")["signal"]
+        for i in range(2):
+            latest = self.act("note", f"Canal changed {i}", "--source", "test")["note"]
+        one, two = self.act("memory-review")["signals"]
+        self.assertEqual(one["refs"], first["refs"])
+        self.assertIn(f"n{latest}", two["refs"])
+        with self.assertRaises(ValueError):
+            self.act("memory-pick", "other", who="peer")
+        self.act("memory-close", first["id"], "--proof", "read")
+        self.assertEqual(self.act("memory-pick", "other")["signal"]["id"], two["id"])
+
+    def test_full_queue_replays_corrections(self):
+        from unittest.mock import patch
+        with patch("recall.LIMIT", 2):
+            for i in range(5):
+                self.act("note", f"Gate {i}", "--source", "log", *(["--supersedes", i] if i else []))
+            view = self.act("memory-review")
+            self.assertTrue(view["saturated"])
+            self.assertTrue(view["corrections_deferred"])
+            for i in (1, 2):
+                self.act("memory-close", i, "--proof", "checked")
+            view = self.act("memory-review")
+            self.assertFalse(view["corrections_deferred"])
+            self.assertEqual(len(view["signals"]), 2)
+            self.assertEqual([row["refs"][-1] for row in view["signals"]], ["n4", "n5"])
+
+    def test_field_coverage(self):
+        def start():
+            return self.act("startup", "--focus", "read", "--query", "Kit82")
+        self.assertEqual(start()["field_status"], "empty")
+        self.act("note", '{"ref":"Kit82","facts":{"slot":4}}', "--source", "log")
+        self.assertEqual(start()["field_status"], "included")
+        path = self.base / "list"
+        path.write_text("".join(f"Station {i}\n" for i in range(129)))
+        self.act("ingest", "list", path)
+        self.assertEqual(start()["field_status"], "scan_limit")
+        self.assertEqual(self.act("memory-summary", "Kit82")["fields"][0]["value"], 4)
+        self.assertNotIn("field_status", self.act("startup"))
+
+    def test_field_omission_is_visible(self):
+        row = dict(ref="Road", facts={f"gate{i}": i for i in range(22)})
+        self.act("note", json.dumps(row), "--source", "test")
+        view = self.act("memory-summary", "Road", "--budget", 400)
+        self.assertEqual(len(view["fields"]) + view["fields_omitted"], 22)
+        self.assertGreater(view["fields_omitted"], 0)
+        self.assertEqual(self.act("startup", "--focus", "read", "--query", "Road")["field_status"], "partial")
+
     def test_conflicting_equipment(self):
         for slot in (4, 4, 5):
             self.act("note", json.dumps({"ref": "Kit82", "facts": {"slot": slot}}), "--source", "test")

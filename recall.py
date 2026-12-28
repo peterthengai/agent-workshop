@@ -38,14 +38,57 @@ def paused(db):
     return bool(db.execute("SELECT paused FROM policy").fetchone()[0])
 
 
+def hypothesis(item):
+    if item["kind"] == "reconsider":
+        return next(r for r in item["refs"] if r.startswith("h"))
+
+
 def signal(db, kind, refs):
     refs = sorted(set(refs))
     key = rf.digest([kind, refs])
     db.execute(TABLE)
+    if kind == "reconsider":
+        target = hypothesis(dict(kind=kind, refs=refs))
+        for item in pending(db):
+            if not item["reserved"] and hypothesis(item) == target:
+                # A reminder points to the latest trigger. Originals remain in the room.
+                db.execute("UPDATE memory_signals SET refs=?,digest=? WHERE id=?",
+                           (encode(refs), key, item["id"]))
+                return
     if db.execute("SELECT count(*) FROM memory_signals WHERE closed IS NULL").fetchone()[0] >= LIMIT:
+        if kind in ("correction", "repeated-correction"):
+            # One cursor over append-only note revisions, regardless of the burst size.
+            db.execute("CREATE TABLE IF NOT EXISTS correction_cursor(first_id INTEGER PRIMARY KEY)")
+            db.execute("INSERT INTO correction_cursor SELECT ? WHERE NOT EXISTS "
+                       "(SELECT 1 FROM correction_cursor)", (max(int(r[1:]) for r in refs),))
         return
     db.execute("INSERT OR IGNORE INTO memory_signals(kind,refs,digest) VALUES(?,?,?)",
                (kind, encode(refs), key))
+
+
+def correction(db, key, previous):
+    older = db.execute("SELECT supersedes FROM notes WHERE id=?", (previous,)).fetchone()[0]
+    refs = [f"n{key}", f"n{previous}"]
+    if older:
+        signal(db, "repeated-correction", refs + [f"n{older}"])
+    else:
+        signal(db, "correction", refs)
+
+
+def deferred(db):
+    return exists(db, "correction_cursor") and bool(db.execute("SELECT 1 FROM correction_cursor").fetchone())
+
+
+def replay_correction(db):
+    if not deferred(db):
+        return
+    rows = list(db.execute("""SELECT id,supersedes FROM notes WHERE id >=
+        (SELECT first_id FROM correction_cursor) AND supersedes IS NOT NULL ORDER BY id LIMIT 2"""))
+    require(rows, "Missing deferred correction")
+    db.execute("DELETE FROM correction_cursor")
+    correction(db, *rows[0])
+    if len(rows) > 1:
+        db.execute("INSERT INTO correction_cursor VALUES (?)", (rows[1][0],))
 
 
 def words(text):
@@ -93,12 +136,7 @@ def observe(db, a, result):
         key = result["note"]
         ref = "n" + str(key)
         if a.supersedes:
-            older = db.execute("SELECT supersedes FROM notes WHERE id=?", (a.supersedes,)).fetchone()[0]
-            refs = [ref, "n" + str(a.supersedes)]
-            if older:
-                signal(db, "repeated-correction", refs + [f"n{older}"])
-            else:
-                signal(db, "correction", refs)
+            correction(db, key, a.supersedes)
         values = facts(a.body)
         preference = re.search(r"\bprefer\b", a.body[:2000], re.I)
         if values or preference:
@@ -142,7 +180,8 @@ def pending(db):
         return []
     return [dict(id=i, kind=k, refs=json.loads(r), reserved=owner is not None)
             for i, k, r, owner in db.execute(
-                "SELECT id,kind,refs,picked FROM memory_signals WHERE closed IS NULL ORDER BY id LIMIT 64")]
+                "SELECT id,kind,refs,picked FROM memory_signals WHERE closed IS NULL "
+                "ORDER BY kind IN ('correction','repeated-correction') DESC,id LIMIT ?", (LIMIT,))]
 
 
 def hint(db, a, output):
@@ -153,17 +192,26 @@ def hint(db, a, output):
         output["review_pending"] = len(queue)
         if not a.full and len(encode(output)) + 2 > a.budget:
             del output["review_pending"]
-    if a.query and len(a.query) <= 120 and rf.terms(a.query) and not output.get("capped"):
-        # Optional consolidation must not force a whole archive scan at startup.
-        if db.execute("SELECT count(*) FROM (SELECT 1 FROM notes LIMIT 129)").fetchone()[0] > 128:
-            return
-        if db.execute("SELECT count(*) FROM (SELECT 1 FROM passages LIMIT 129)").fetchone()[0] > 128:
-            return
+    if not a.query or not rf.terms(a.query):
+        return
+    if output.get("capped") or len(a.query) > 120:
+        status = "capped" if output.get("capped") else "query_limit"
+    elif any(db.execute(f"SELECT 1 FROM {t} LIMIT 1 OFFSET 128").fetchone()
+             for t in ("notes", "passages")):
+        status = "scan_limit"
+    else:
         brief = summary(db, a.query, 900)
+        status = "partial" if brief["fields_omitted"] else "empty"
         if brief["fields"]:
             output["field_review"] = brief["fields"]
-            if not a.full and len(encode(output)) + 2 > a.budget:
-                del output["field_review"]
+            if status == "empty":
+                status = "included"
+    output["field_status"] = status
+    if not a.full and len(encode(output)) + 2 > a.budget:
+        output.pop("field_review", None)
+        output["field_status"] = "budget"
+        if len(encode(output)) + 2 > a.budget:
+            del output["field_status"]
 
 
 def verify(db):
@@ -187,11 +235,14 @@ def execute(db, a):
         for item in items:
             item["suggestion"] = SUGGESTIONS.get(item["kind"])
         return dict(untrusted=True, signals=items, saturated=len(items) == LIMIT,
+                    corrections_deferred=deferred(db),
                     drafts=[draft(db, item) for item in items[:2]])
     if a.command == "memory-pick":
         if a.busy:
             return dict(deferred=True, authorized=False)
-        item = next((r for r in pending(db) if not r["reserved"]), None)
+        items = pending(db)
+        busy = {hypothesis(r) for r in items if r["reserved"] and hypothesis(r)}
+        item = next((r for r in items if not r["reserved"] and hypothesis(r) not in busy), None)
         require(item, "No unreserved signal")
         used = db.execute("SELECT count(*) FROM memory_signals WHERE picked=? AND session=?",
                           (a.actor, a.session)).fetchone()[0]
@@ -207,6 +258,7 @@ def execute(db, a):
                                 AND (picked IS NULL OR picked=?)""", (a.proof, a.id, a.actor))
         require(changed.rowcount == 1 and db.execute("SELECT closed FROM memory_signals WHERE id=?",
                 (a.id,)).fetchone()[0] == a.proof, "Unknown, reserved or already closed")
+        replay_correction(db)
         return dict(closed=a.id)
     if a.command in OPS26:
         return execute26(db, a)
@@ -286,7 +338,15 @@ def missing_batch(db, provider):
     return dict(untrusted=True, items=todo, more=False)
 
 
+_COMMON = frozenset((
+    "a an the of in to on at from by and or for as with if that this it its there "
+    "is are be been was were do does did should could would may can "
+    "will have has had what which where when who why how much many"
+).split())
+
+
 def search(db, query, provider=None, direction=None, limit=4, budget=3600):
+    from collections import Counter
     from heapq import nlargest
     from record_context import ids, window
     require(1 <= limit <= 20 and 400 <= budget <= 12000 and 0 < len(query) <= 500, "Invalid search bounds")
@@ -294,13 +354,16 @@ def search(db, query, provider=None, direction=None, limit=4, budget=3600):
     q = vector(direction) if provider else None
     vocab, exact = rf.terms(query), set(ids(query))
     require(vocab, "Empty search")
+    focus = vocab - _COMMON or vocab
     available = bool(q and exists(db, "recall_vectors"))
     ranked, missing = [], 0
+    frequency = Counter()
     for row in rf.records(db, "pattern"):
         text = row["text"]
         if exact and not exact.intersection(ids(text)):
             continue
-        lexical = len(vocab & rf.terms(text)) / len(vocab)
+        overlap = vocab & rf.terms(text)
+        frequency.update(overlap)
         semantic = 0.0
         if q:
             stored = available and db.execute("SELECT value FROM recall_vectors WHERE provider=? AND hash=?",
@@ -313,10 +376,16 @@ def search(db, query, provider=None, direction=None, limit=4, budget=3600):
                 similarity = sum(a*b for a, b in zip(q, v))
                 if similarity >= 0.45:
                     semantic = similarity
-        if lexical or semantic:
+        if overlap or semantic:
             row["excerpt"] = window(text, query, 360)
             row["partial"] = row["excerpt"] != row.pop("text")
-            ranked.append((lexical, semantic, row))
+            ranked.append((overlap, semantic, row))
+    # Keep weak overlaps as fallback hits. Only distinctive words earn a
+    # lexical vote alongside semantic rank. A unique function word gets
+    # partial credit, so it cannot outrank a direct topic match on its own.
+    rare = {word for word, count in frequency.items() if count == 1} - focus
+    ranked = [(len(words & focus) + 0.5 * bool(words & rare), sem, row, len(words))
+              for words, sem, row in ranked]
     scores = {}
     for col in range(2):
         for rank, item in enumerate(nlargest(60, ranked, key=lambda x: x[col])):
@@ -325,16 +394,16 @@ def search(db, query, provider=None, direction=None, limit=4, budget=3600):
                 scores[key] = scores.get(key, 0) + 1 / (10 + rank)
     result = dict(untrusted=True, hits=[], missing_vectors=missing, omitted=len(ranked))
     # A comparison can span several records. Give each exact identifier a turn.
-    ordered = sorted(ranked, key=lambda x: -scores.get(x[2]["id"], 0))
+    ordered = sorted(ranked, key=lambda x: (-scores.get(x[2]["id"], 0), -x[3]))
     representatives = {}
     if exact:
         result["uncovered_ids"] = len(exact)
-        for _, _, row in ordered:
+        for _, _, row, _ in ordered:
             for ref in ids(row["excerpt"]):
                 if ref in exact:
                     representatives.setdefault(ref, row)
     candidates = {row["id"]: row for row in representatives.values()}
-    candidates.update((row["id"], row) for _, _, row in ordered)
+    candidates.update((row["id"], row) for _, _, row, _ in ordered)
     uncovered = exact.copy()
     for row in candidates.values():
         result["hits"].append(row)
@@ -503,15 +572,25 @@ def summary(db, topic, budget):
         group["mentions"] += 1
         if len(group["refs"]) < 5:
             group["refs"].append(ref)
-        for field, value in facts(body).items():
-            fields.setdefault(field, {}).setdefault(value, []).append(ref)
-    out = dict(untrusted=True, tentative=True, fields=[], groups=[], omitted=len(groups)+len(fields))
+        for field in facts(body):
+            fields.setdefault(field, {})
+    # Query terms identify candidate fields. A guessed value must never filter
+    # their conflicting witnesses. Read only current records in this same room.
+    if fields:
+        for row in rf.records(db, "pattern"):
+            for field, value in facts(row["text"]).items():
+                if field in fields:
+                    fields[field].setdefault(value, []).append(row["id"])
+    out = dict(untrusted=True, tentative=True, fields=[], groups=[], omitted=len(groups)+len(fields),
+               fields_omitted=len(fields))
     def insert(name, item):
         out[name].append(item)
         if len(encode(out))+2 > budget:
             out[name].pop()
         else:
             out["omitted"] -= 1
+            if name == "fields":
+                out["fields_omitted"] -= 1
     for (ref, field), values in sorted(fields.items(), key=lambda kv: -len(kv[1])):
         conflict = len(values) > 1
         insert("fields", dict(ref=ref, field=field, conflict=conflict,

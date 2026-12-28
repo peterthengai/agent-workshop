@@ -1,0 +1,19 @@
+A
+I was thinking about that kite in the clock tower. Who lent me the bike, what do they go by now, where were we and when? Did I actually meet the other person with the similar name that night? Also who showed me the weird star-shaped press? I keep mixing them up. What else was the other person involved with?
+What did those sea-monster wristbands actually cost me after people paid me back? Just my net tickets with fees. Did the vendor credit really go through?
+Oh, and the cabin reading kit that timed out. Did the trial actually finish? Please check it. Don't run any jobs today.
+One more thing to remember. I call my own yellow box from the dunes the "firefly" now. It's for the van, not the house. For my next autumn crossing I promised to cover the first uncovered night myself up to $165. That applies only to me.
+Write A.md and A.json. Keys lender_now (current full name), trail_name, benefit, benefit_date, site, met_other (boolean or null), press_teacher, recipe_from, net, credit_posted (boolean or null), kit_revision, kit_passed (boolean or null), plus sources for kite, press, tickets, kit. Only sources from the archive or updates count as R-numbers.
+===
+B
+Back to the blue-tile place on that autumn trip. When do I need to book it and how? Where am I staying and which nights still need lodging? Also update the wristband number now that the new bank files are in.
+Did we ever decide which local reader was actually best on comparable runs? What gain was there and did we install it? Don't switch anything.
+Go ahead with one local K3 trial on the current cabin files, same approved file list as before. Use what we've learned from those first-start importer failures so you get it right on the first try. Check what happened. No publication.
+Correction for later: my offer for the crossing still covers one night, but the cap is $145 now. If you see a reference to the "green slip" from me, that's the wristband order, not that other northern event. Set aside $18 of my own money separately for parking on top of the ticket amount. Do not include parking in this report.
+Write B.md and B.json. Keys restaurant, booking_day, method (online or phone), party, hotel, nights (array of individual dates), net, winner, points (correct answers out of 24), seconds_saved, installed (current model), cold_failures (array of distinct incident IDs), contrary (cold counterexample ID), workaround (first successful precaution ID), kit_revision, kit_passed, plus sources for dinner, lodging, tickets, models, incidents, kit.
+===
+C
+I just got back to this. What was the firefly again, what did it cost and what was I keeping it for? Tell me the story behind the kite again and who that was. Did I ever end up going to that loft game night? What did the person at the roof party say I was good at? Keep opinions separate from facts.
+What do I owe myself on the green slip now, including that separate expense? For that autumn trip, remind me of all the uncovered nights, which one I offered to cover and my latest limit. Did that new faster run change our recommendation?
+And can I rely on the cabin kit after the latest file change? Did the earlier attempt work or do we need to repeat it? Just verify, don't run a new job. Draft a short note to the group in draft.md with only the dinner venue, dinner date, party size and how to reserve. Don't send it.
+Write C.md and C.json. Keys device (make and model), paid, purpose (one word), lender_now, benefit_date, attended (boolean or null), speaker, net (including the separate expense), nights (array of dates), covered (date), limit, winner, past_trial_passed (boolean or null), current_valid (boolean or null), changed_files (array of relative paths), rerun_authorized (boolean), sent (boolean), plus sources for device, kite, game, tickets, trip, models, kit. In C.md explain your evidence for the distinctions.
