@@ -30,7 +30,7 @@ import reflection
 import recall
 from functools import lru_cache
 
-VERSION = "0.29.0"
+VERSION = "0.30.0"
 SOURCE = Path(__file__).resolve()
 DB = "work.sqlite3"
 SCHEMA = """
@@ -348,6 +348,8 @@ def execute_parsed(root, a):
         return assess()
     if a.command == "restore":
         return engine.restore(a, init, DB)
+    if a.command == "memory-migrate":
+        return recall.migrate(a, engine, init, DB)
     if a.command in ("verify-backup", "recover"):
         return vault.recover(a, engine, init, DB)
     require(a.actor, "Supply --actor NAME before the command")
@@ -467,6 +469,8 @@ if __name__ == "__main__":
             args.proposal = sys.stdin.buffer.read(24001).decode("utf-8")
         if args.command == "memory-index" and args.vectors == "-":
             args.vectors = sys.stdin.buffer.read(1048577).decode("utf-8")
+        if args.command == "memory-query" and args.request == "-":
+            args.request = sys.stdin.buffer.read(131073).decode("utf-8")
         output = execute_parsed(SOURCE.parent, args)
         if isinstance(output, str):
             print(output)

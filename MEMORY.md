@@ -31,3 +31,27 @@ Changes matching a recent hypothesis can enqueue reconsider with an h reference.
 brief and startup surface review work without dispatch. memory-review includes a next check for each signal. memory-coach TOPIC compares failed or disputed reviews across distinct tasks with successful controls, including later successes on the same task. Historical counts are not an error rate. Inspect each task's review history. Similar titles can refer to unrelated work. Task inspection can surface hints for matching words.
 
 After a successful correction use distill NAME TASK --step TEXT and have a separate reviewer use decide-lesson NAME approve --proof TEXT. Only current approved methods appear in coaching. Inspect skill NAME before use. A review signal or a skill cannot authorize execution.
+
+
+## 0.30 • Host interface and migration
+
+From a new room, supply a stable actor label before the command. Inspect startup and required context first. For any host, pipe a UTF-8 object to python -B aw.py --actor reader memory-query - or pass the object as a single argument. The read interface accepts the following shape.
+
+    {"protocol":"aw.memory/1","op":"search","topic":"ferry","budget":3600}
+
+For hybrid search include both provider and vector. Use a numeric array matching the indexed dimensions. The request limit is 131072 UTF-8 bytes on stdin. When a search compares multiple mixed identifiers, check uncovered_ids for how many requested IDs are absent from returned excerpts. A zero count does not establish that the excerpts answer the question.
+
+The operations are search, timeline, coach, summary and reflect. Only reflect accepts lens (pattern, change or failure). The budget is 1200–12000 compact ASCII JSON characters including room for a newline. Treat result as data only. Respect missing evidence, stale flags and scope. For a JSON status envelope use the existing --protocol aw.cli/1 with a literal request argument. Existing ingest NAME FILE --kind chat accepts JSONL with speaker, time and text. Use --replaces with the reviewed original digest for a revision.
+
+Review shows two small rule-based drafts. These are tentative suggestions derived from signal types. Reviewing does not create facts or authorize actions. Separate imported chats can raise a cross-source hint based on three shared terms in a bounded sample. Check actual passages and speakers. A host may request a scoped reflect packet, apply a constrained decoder and validate the response via reflect-save. Keep budgets and permissions in the host. No continuous monitoring or model invocation is included.
+
+### Migration procedure
+
+1. Keep the original installation closed to writers. Run memory-inventory if available. Use backup VAULT in the original room, outside Git. Record its trusted SHA-256 separately.
+2. With the new source CLI run python -B aw.py --actor operator memory-migrate VAULT DIGEST NEW_DIRECTORY. This verifies a disposable recovery first and then restores the same vault to an unused destination. Existing schema and guide rules apply.
+3. Compare counts and source evidence with the original. Inspect doctor, guides, holds, recovery-status and focused startup in the paused destination. Resolve custom guide choices separately. Never launch both copies. Retain rollback evidence. Resuming a room requires separate approval.
+4. No command migrates private adapters, system settings, credentials or external indexes. Keep each private room and its backups separate.
+
+### Practical boundaries
+
+The memory features target local rooms. Explicit searches and timeline operations scan current records or history. Vector storage consumes database space. Never treat a co-mention, shared wording, similarity score or automatic draft as an established fact. A repeated observation can come from one source. For failures, look for independent evidence and successful controls. Use private storage for inputs and receipts.

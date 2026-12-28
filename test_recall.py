@@ -65,6 +65,15 @@ class Hybrid(RoomCase):
         with self.assertRaises(ValueError):
             self.act("memory-index", "small", json.dumps(values))
 
+    def test_compare_separate_identifiers(self):
+        for text in ("Red valve AB43", "Blue valve AB430", "Valve AB4300", "Spare valve AB43"):
+            self.act("note", text, "--source", "fiction")
+        query = ("memory-search", "Compare valve AB43 and AB430", "--limit")
+        result = self.act(*query, 2)
+        self.assertEqual(result["uncovered_ids"], 0)
+        self.assertEqual({hit["excerpt"].split()[-1] for hit in result["hits"]}, {"AB43", "AB430"})
+        self.assertEqual(self.act(*query, 1)["uncovered_ids"], 1)
+
     def test_invalid_vectors(self):
         self.act("note", "Compass", "--source", "fiction")
         key = self.act("memory-missing", "small")["items"][0]["key"]
@@ -166,3 +175,58 @@ class Learning(RoomCase):
         token = self.act("claim", 1)["claim"]
         self.act("finish", 1, "--claim", token, "--evidence", "done")
         self.assertEqual(self.act("memory-review")["signals"][0]["kind"], "goal-complete")
+
+
+class Adapters(RoomCase):
+    def test_versioned_reads(self):
+        self.act("note", "Raven arrived", "--source", "fiction")
+        for op in ("search", "timeline", "summary", "coach", "reflect"):
+            request = dict(protocol="aw.memory/1", topic="raven", op=op, budget=1200)
+            answer = self.act("memory-query", json.dumps(request))
+            self.assertTrue(answer["untrusted"])
+            self.assertFalse(answer["authorized"])
+            self.assertLessEqual(len(json.dumps(answer, separators=(",", ":")))+2, 1200)
+        for changes in [dict(protocol="next"), dict(op="note"), dict(topic=""), dict(budget=True),
+                        dict(extra="override")]:
+            with self.assertRaises(ValueError):
+                self.act("memory-query", json.dumps({**request, **changes}))
+
+        key = self.act("memory-missing", "demo")["items"][0]["key"]
+        self.act("memory-index", "demo", json.dumps({key: [0, 1]}))
+        hybrid = dict(request, op="search", topic="bird", provider="demo", vector=[0, 1])
+        answer = self.act("memory-query", json.dumps(hybrid))
+        self.assertEqual(answer["result"]["hits"][0]["id"], "n1")
+        with self.assertRaises(ValueError):
+            self.act("memory-query", json.dumps(dict(hybrid, op="timeline")))
+
+    def test_cross_source(self):
+        for i, body in enumerate(("Twilight crossing lanterns glowed", "Twilight crossing lanterns stopped")):
+            path = self.base / str(i)
+            path.write_text(json.dumps(dict(speaker="crew", time="2020-06-10", text=body)))
+            self.act("ingest", "log"+str(i), path, "--kind", "chat")
+        draft = self.act("memory-review")["drafts"][0]
+        self.assertTrue(draft["tentative"])
+        self.assertEqual(draft["evidence"], ["p1", "p2"])
+        self.assertFalse(self.act("reflections"))
+
+    def test_verified_migration(self):
+        self.act("note", "First", "--source", "log")
+        self.act("note", "Corrected", "--source", "log", "--supersedes", 1)
+        key = self.act("memory-missing", "demo")["items"][0]["key"]
+        self.act("memory-index", "demo", json.dumps({key: [1, 2]}))
+        vault = self.base / "vault"
+        sha = self.act("backup", vault)["sha256"]
+        dest = self.base / "new"
+        counts = self.act("memory-inventory")["counts"]
+        with self.assertRaises((ValueError, OSError)):
+            self.act("memory-migrate", vault, "0"*64, dest)
+        self.assertFalse(dest.exists())
+        result = self.act("memory-migrate", vault, sha, dest)
+        self.assertEqual(counts, result["inventory"]["counts"])
+        self.assertTrue(result["inventory"]["paused"])
+        with self.assertRaises(ValueError):
+            self.act("memory-migrate", vault, sha, dest)
+        self.room = dest
+        self.assertEqual(self.act("memory-inventory")["counts"], counts)
+        with self.assertRaises(ValueError):
+            self.act("memory-review")

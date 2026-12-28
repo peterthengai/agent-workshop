@@ -26,7 +26,7 @@ def commands(cmd, content, label):
     commands27(cmd, content, label)
     commands28(cmd, content, label)
     commands29(cmd, content, label)
-    # Register extensions
+    commands30(cmd, content, label)
 
 
 def exists(db, name):
@@ -107,7 +107,7 @@ def observe(db, a, result):
                 "SELECT 1 FROM tasks WHERE goal=? AND stage NOT IN ('done','accepted')", (last[4],)).fetchone():
             signal(db, "goal-complete", [f"e{last[0]}"])
     track_changes(db, a, result)
-    # Observe extensions
+    cross_source(db, a, result)
 
 
 def pending(db):
@@ -127,6 +127,11 @@ def hint(db, a, output):
         if not a.full and len(encode(output)) + 2 > a.budget:
             del output["review_pending"]
     if a.query and len(a.query) <= 120 and rf.terms(a.query) and not output.get("capped"):
+        # Optional consolidation must not force a whole archive scan at startup.
+        if db.execute("SELECT count(*) FROM (SELECT 1 FROM notes LIMIT 129)").fetchone()[0] > 128:
+            return
+        if db.execute("SELECT count(*) FROM (SELECT 1 FROM passages LIMIT 129)").fetchone()[0] > 128:
+            return
         brief = summary(db, a.query, 900)
         if brief["fields"]:
             output["field_review"] = brief["fields"]
@@ -138,16 +143,24 @@ def verify(db):
     if exists(db, "memory_signals"):
         for kind, refs, key in db.execute("SELECT kind,refs,digest FROM memory_signals"):
             require(key == rf.digest([kind, json.loads(refs)]), "Invalid signal digest")
-    # Verify extensions
+    if exists(db, "recall_vectors"):
+        dimensions = {}
+        for provider, key, value in db.execute("SELECT provider,hash,value FROM recall_vectors"):
+            size = len(vector(json.loads(value)))
+            require(re.fullmatch("[0-9a-f]{64}", key) and dimensions.setdefault(provider, size) == size,
+                    "Invalid stored vector")
 
 
 def execute(db, a):
+    if a.command == "memory-inventory":
+        return inventory(db)
     require(not paused(db), "Workspace paused")
     if a.command == "memory-review":
         items = pending(db)
         for item in items:
             item["suggestion"] = SUGGESTIONS.get(item["kind"])
-        return dict(untrusted=True, signals=items, saturated=len(items) == LIMIT)
+        return dict(untrusted=True, signals=items, saturated=len(items) == LIMIT,
+                    drafts=[draft(item) for item in items[:2]])
     if a.command == "memory-pick":
         item = next((r for r in pending(db) if not r["reserved"]), None)
         require(item, "No unreserved signal")
@@ -158,7 +171,7 @@ def execute(db, a):
         item["reserved"] = True
         require(item in pending(db), "Reservation readback failed")
         item["suggestion"] = SUGGESTIONS.get(item["kind"])
-        return dict(untrusted=True, signal=item, remaining=1-used)
+        return dict(untrusted=True, signal=item, draft=draft(item), remaining=1-used)
     if a.command == "memory-close":
         require(exists(db, "memory_signals") and len(a.proof) <= 500, "Missing signal or oversized proof")
         changed = db.execute("""UPDATE memory_signals SET closed=? WHERE id=? AND closed IS NULL
@@ -174,6 +187,8 @@ def execute(db, a):
         return execute28(db, a)
     if a.command in OPS29:
         return execute29(db, a)
+    if a.command in OPS30:
+        return execute30(db, a)
     raise ValueError("Unknown memory operation")
 
 
@@ -254,7 +269,7 @@ def search(db, query, provider=None, direction=None, limit=4, budget=3600):
     ranked, missing = [], 0
     for row in rf.records(db, "pattern"):
         text = row["text"]
-        if not exact <= set(ids(text)):
+        if exact and not exact.intersection(ids(text)):
             continue
         lexical = len(vocab & rf.terms(text)) / len(vocab)
         semantic = 0.0
@@ -280,12 +295,29 @@ def search(db, query, provider=None, direction=None, limit=4, budget=3600):
                 key = item[2]["id"]
                 scores[key] = scores.get(key, 0) + 1 / (10 + rank)
     result = dict(untrusted=True, hits=[], missing_vectors=missing, omitted=len(ranked))
-    for _, _, row in nlargest(limit, ranked, key=lambda x: scores.get(x[2]["id"], 0)):
+    # A comparison can span several records. Give each exact identifier a turn.
+    ordered = sorted(ranked, key=lambda x: -scores.get(x[2]["id"], 0))
+    representatives = {}
+    if exact:
+        result["uncovered_ids"] = len(exact)
+        for _, _, row in ordered:
+            for ref in ids(row["excerpt"]):
+                if ref in exact:
+                    representatives.setdefault(ref, row)
+    candidates = {row["id"]: row for row in representatives.values()}
+    candidates.update((row["id"], row) for _, _, row in ordered)
+    uncovered = exact.copy()
+    for row in candidates.values():
         result["hits"].append(row)
         if len(encode(result)) + 2 > budget:
             result["hits"].pop()
         else:
             result["omitted"] -= 1
+            if exact:
+                uncovered.difference_update(ids(row["excerpt"]))
+                result["uncovered_ids"] = len(uncovered)
+            if len(result["hits"]) == limit:
+                break
     return result
 
 
@@ -468,6 +500,7 @@ def execute28(db, a):
 OPS29 = {"memory-coach"}
 READS.update(OPS29)
 SUGGESTIONS = {
+    "cross-source": "Check whether separate sources describe the same theme.",
     "correction": "Check earlier conclusions that cited the replaced note.",
     "source-revision": "Recheck cited passages against the replacement.",
     "possible-preference": "Check for exceptions and a change in circumstances.",
@@ -527,3 +560,124 @@ def brief(db, result):
         if queue:
             result["memory_review"] = dict(count=len(queue), first=queue[0]["kind"], authorized=False)
     return result
+
+
+OPS30 = {"memory-query", "memory-inventory"}
+READS.update(OPS30)
+PROTOCOL = "aw.memory/1"
+
+
+def commands30(cmd, content, label):
+    from pathlib import Path
+    p = cmd.add_parser("memory-query", help="Read-only versioned request")
+    p.add_argument("request", help="JSON request or - for standard input")
+    cmd.add_parser("memory-inventory", help="Check private room migration counts without exposing content")
+    p = cmd.add_parser("memory-migrate", help="Verify a vault and restore to a new paused room")
+    p.add_argument("vault", type=Path)
+    p.add_argument("sha256")
+    p.add_argument("destination", type=Path)
+
+
+def inventory(db):
+    tables = ("notes", "documents", "passages", "tasks", "events", "messages", "reflections",
+              "memory_signals", "recall_vectors", "lessons")
+    counts = {t: db.execute("SELECT count(*) FROM " + t).fetchone()[0] if exists(db, t) else 0
+              for t in tables}
+    return dict(protocol=PROTOCOL, counts=counts, paused=paused(db), authorized=False)
+
+
+def migrate(a, engine, init, filename):
+    from contextlib import closing
+    from types import SimpleNamespace
+    import sqlite3
+    import vault
+    dest = a.destination
+    require(not dest.exists() and not dest.is_symlink(), "Expected an unused destination")
+    trial = SimpleNamespace(command="verify-backup", vault=a.vault, sha256=a.sha256, actor=a.actor)
+    check = vault.recover(trial, engine, init, filename)
+    require(check["verified"] == a.sha256 and check["database"]["paused"], "Trial recovery failed")
+    result = vault.recover(a, engine, init, filename)
+    require(result["database"]["restored_from"] == check["database"]["restored_from"],
+            "Recovery source changed")
+    with closing(sqlite3.connect((dest/filename).resolve().as_uri()+"?mode=ro", uri=True)) as db:
+        report = inventory(db)
+        require(report["paused"] and db.execute("PRAGMA integrity_check").fetchone()[0] == "ok",
+                "Migration readback failed")
+        report["open_guides"] = db.execute("SELECT count(*) FROM guide_archive WHERE chosen IS NULL").fetchone()[0]
+    return dict(verified=result["verified"], inventory=report, database=result["database"])
+
+
+def draft(item):
+    # Stable, deliberately modest inferences. Never copy an instruction from a record.
+    claim, alternative = {
+        "possible-preference": ("There may be a recurring preference.", "The contexts or speakers may differ."),
+        "possible-conflict": ("Values for a common field differ.", "The values may apply at different times."),
+        "correction": ("An earlier note was superseded.", "Some details may still apply."),
+        "source-revision": ("A source changed.", "The edit may be cosmetic."),
+        "goal-complete": ("All observed goal tasks reached completion.", "The outcome may need external checks."),
+        "recurring-failure": ("Two related task titles have negative reviews.",
+                              "Shared wording may hide independent failures."),
+        "reconsider": ("Evidence relevant to a hypothesis changed.", "The claim may still hold."),
+        "cross-source": ("Two sources share descriptive language.", "They may describe unrelated events.")
+    }[item["kind"]]
+    return dict(tentative=True, claim=claim, alternative=alternative, evidence=item["refs"],
+                next_check=SUGGESTIONS[item["kind"]], authorized=False)
+
+
+def cross_source(db, a, result):
+    if a.command != "ingest" or a.kind != "chat" or not result.get("changed"):
+        return
+    doc = db.execute("SELECT id FROM current_docs WHERE name=?", (a.name,)).fetchone()[0]
+    def terms(text):
+        return words(text) - {"there", "might", "could", "after", "before", "still", "should", "again"}
+    other = [(k, terms(t), t) for k, t in db.execute("""SELECT p.id,substr(p.body,1,1000)
+             FROM passages p JOIN current_docs d ON p.doc=d.id WHERE p.doc!=? AND d.kind='chat'
+             ORDER BY p.id DESC LIMIT 64""", (doc,))]
+    for key, body in db.execute("SELECT id,substr(body,1,1000) FROM passages WHERE doc=? ORDER BY id LIMIT 32", (doc,)):
+        current = terms(body)
+        for prior, vocab, text in other:
+            if len(current & vocab) >= 3 and body.casefold().strip() != text.casefold().strip():
+                signal(db, "cross-source", [f"p{prior}", f"p{key}"])
+                return
+
+
+def query(db, raw):
+    require(len(raw) <= 131072, "Request too large")
+    obj = json.loads(raw)
+    fields = {"protocol", "op", "topic", "budget", "lens", "provider", "vector"}
+    require(isinstance(obj, dict) and set(obj) <= fields
+            and obj.get("protocol") == PROTOCOL, "Expected aw.memory/1")
+    op, topic = obj.get("op"), obj.get("topic")
+    budget = obj.get("budget", 3600)
+    require(isinstance(topic, str) and 0 < len(topic) <= 120 and rf.terms(topic)
+            and type(budget) is int and 1200 <= budget <= 12000, "Invalid request bounds")
+    lens = obj.get("lens", "pattern")
+    require(lens in ("pattern", "change", "failure") and ("lens" not in obj or op == "reflect"),
+            "Unexpected lens")
+    provider = obj.get("provider")
+    if "provider" in obj or "vector" in obj:
+        require(op == "search" and isinstance(provider, str) and 0 < len(provider.strip()) <= 80
+                and isinstance(obj.get("vector"), list), "Expected search provider and vector")
+    remaining = budget - 160
+    if op == "search":
+        output = search(db, topic, provider, obj.get("vector"), budget=remaining)
+    elif op == "summary":
+        output = summary(db, topic, remaining)
+    elif op == "coach":
+        output = coach(db, topic)
+    elif op == "timeline":
+        output = timeline(db, topic, limit=10)
+        while len(encode(output)) > remaining and output["history"]:
+            output["history"].pop()
+            output["more"] = True
+    elif op == "reflect":
+        output = rf.gather(db, [topic, "", lens], remaining)
+    else:
+        raise ValueError("Unknown read operation")
+    answer = dict(untrusted=True, protocol=PROTOCOL, op=op, authorized=False, result=output)
+    require(len(encode(answer)) + 2 <= budget, "Increase query budget")
+    return answer
+
+
+def execute30(db, a):
+    return query(db, a.request)
