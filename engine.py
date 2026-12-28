@@ -296,6 +296,8 @@ def verify(db):
     if version >= 11:
         harness.verify(db)
         reflection.verify(db)
+        import recall
+        recall.verify(db)
     if version >= 9:
         validity.verify(db)
         for raw, request, name, digest, run in db.execute("""

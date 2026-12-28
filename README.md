@@ -4,9 +4,11 @@ Let one assistant leave evidence and a task for another without copying a chat.
 A small Python CLI stores the handoff in a private folder on one computer.
 It works offline and makes no network calls.
 
+See [memory operations](MEMORY.md) for automatic checks and optional review.
+
 Use [reflection](REFLECTION.md) to review patterns, changes and recurring failures with cited evidence in a local room.
 
-**0.24.0 experimental.** Python 3.10+ with SQLite FTS5. No package installation,
+**0.25.0 experimental.** Python 3.10+ with SQLite FTS5. No package installation,
 API keys, or background processes. Tested on Windows with Python 3.14.
 Use [operations](OPERATIONS.md) for agent discovery, bounded work, local model
 review, spending controls, emergency stop and recovery. The controls only apply

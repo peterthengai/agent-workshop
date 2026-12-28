@@ -27,9 +27,10 @@ import harness
 import answer_checks
 import record_context
 import reflection
+import recall
 from functools import lru_cache
 
-VERSION = "0.24.0"
+VERSION = "0.25.0"
 SOURCE = Path(__file__).resolve()
 DB = "work.sqlite3"
 SCHEMA = """
@@ -93,7 +94,7 @@ def init(root):
     (root / ".gitignore").write_text("*\n", encoding="utf-8")
     shutil.copyfile(SOURCE, root / "aw.py")
     for module in ("engine.py", "evidence.py", "dispatch.py", "vault.py", "lifecycle.py", "recovery.py", "objectives.py", "contextual.py", "providers.py", "validity.py", "storage.py", "limits.py", "contracts.py", "adoption.py",
-                   "harness.py", "budgets.py", "workfiles.py", "dashboard.py", "record_context.py", "answer_checks.py", "reflection.py"):
+                   "harness.py", "budgets.py", "workfiles.py", "dashboard.py", "record_context.py", "answer_checks.py", "reflection.py", "recall.py"):
         shutil.copyfile(SOURCE.with_name(module), root / module)
     (root / ".github").mkdir()
     for name in ("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", "PROMPT.md"):
@@ -166,6 +167,8 @@ def search(db, text, history):
 def execute(db, a):
     actor = a.actor
     op = a.command
+    if op in recall.READS | recall.WRITES:
+        return recall.execute(db, a)
     if op in reflection.READS | reflection.WRITES:
         return reflection.execute(db, a)
     if op in harness.READS | harness.WRITES:
@@ -185,7 +188,10 @@ def execute(db, a):
     if op in providers.READS | providers.WRITES:
         return providers.execute(db, a)
     if op in contextual.READS | contextual.WRITES:
-        return contextual.execute(db, a, engine.state)
+        result = contextual.execute(db, a, engine.state)
+        if op == "startup":
+            recall.hint(db, a, result)
+        return result
     if op in objectives.READS | objectives.WRITES:
         return objectives.execute(db, a)
     if op in lifecycle.ACTIONS:
@@ -309,6 +315,7 @@ def parser():
     adoption.commands(cmd, content)
     harness.commands(cmd, label, content)
     reflection.commands(cmd, content)
+    recall.commands(cmd, content, label)
     check = cmd.add_parser("check-answer", help="Check JSON on stdin against independent evidence")
     check.add_argument("rules", type=Path)
     cmd.add_parser("recovery-status", help="Verify incremental coverage of the observed image")
@@ -367,7 +374,7 @@ def execute_parsed(root, a):
         if a.command in ("guides","lineage"):
             return storage.guide_action(db, root, a)
         reads = {"explain", "holds", "show", "resume", "find", "sent", "agents", "jobs", "job", "status", "compare"}
-        if a.command in reads | reflection.READS | harness.READS | adoption.READS | providers.READS | contextual.READS | objectives.READS | evidence.READS | dispatch.READS:
+        if a.command in reads | recall.READS | reflection.READS | harness.READS | adoption.READS | providers.READS | contextual.READS | objectives.READS | evidence.READS | dispatch.READS:
             db.execute("BEGIN")
             return execute(db, a)
         results = []
@@ -387,6 +394,7 @@ def execute_parsed(root, a):
                     validity.invalidate(db, a.actor)
                 providers.expire(db, "stop" if a.command == "stop" else None)
                 harness.after(db, a, result)
+                recall.observe(db, a, result)
                 storage.capacity(db)
             if result is None:
                 break
