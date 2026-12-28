@@ -23,6 +23,7 @@ def commands(cmd, content, label):
     p.add_argument("id", type=int)
     p.add_argument("--proof", type=content, required=True)
     commands26(cmd, content, label)
+    commands27(cmd, content, label)
     # Register extensions
 
 
@@ -155,6 +156,8 @@ def execute(db, a):
         return dict(closed=a.id)
     if a.command in OPS26:
         return execute26(db, a)
+    if a.command in OPS27:
+        return execute27(db, a)
     raise ValueError("Unknown memory operation")
 
 
@@ -276,3 +279,74 @@ def execute26(db, a):
     if a.command == "memory-index":
         return index(db, a.provider, a.vectors)
     return search(db, a.query, a.provider, json.loads(a.vector) if a.vector else None, a.limit, a.budget)
+
+
+OPS27 = {"memory-timeline", "memory-links"}
+READS.update(OPS27)
+
+
+def commands27(cmd, content, label):
+    p = cmd.add_parser("memory-timeline", help="Inspect matching history including superseded material")
+    p.add_argument("topic", type=content)
+    p.add_argument("--as-of", help="Last UTC import day, inclusive")
+    p.add_argument("--event-through", help="Only explicitly dated chat passages through this source day")
+    p.add_argument("--limit", default=20, type=int)
+    p = cmd.add_parser("memory-links", help="Co-mentions of supplied names in current passages")
+    p.add_argument("entities", type=content, nargs="+", help="Use name=alias for explicit alternatives")
+
+
+def timeline(db, query, until=None, through=None, limit=20):
+    from record_context import window
+    for value in (until, through):
+        if value is not None:
+            require(value and rf.day(value) == value, "Use YYYY-MM-DD")
+    require(1 <= limit <= 100 and len(query) <= 120 and rf.terms(query), "Invalid timeline bounds")
+    cutoff = until or "9999-12-31"
+    sql = """
+        SELECT 'n'||n.id AS ref,n.source,n.created,'' AS stamp,n.body,
+               'n'||n.supersedes AS prior,'n'||x.id AS newer,NULL AS line
+        FROM notes n LEFT JOIN notes x ON x.supersedes=n.id AND date(x.created)<=?
+        WHERE date(n.created)<=?
+        UNION ALL
+        SELECT 'p'||p.id,d.name,d.created,p.stamp,p.body,'d'||d.previous,'d'||x.id,p.line
+        FROM passages p JOIN documents d ON d.id=p.doc
+        LEFT JOIN documents x ON x.previous=d.id AND date(x.created)<=?
+        WHERE date(d.created)<=?
+        ORDER BY 3 DESC,1 DESC"""
+    items = []
+    for ref, source, at, stamp, body, prior, newer, line in db.execute(sql, (cutoff,)*4):
+        day = rf.day(stamp)
+        if through and (not day or day > through):
+            continue
+        if rf.terms(query) <= rf.terms(body):
+            items.append(dict(id=ref, recorded=at, day=day or None, source=source, line=line,
+                              prior=prior, superseded_by=newer, excerpt=window(body, query, 300)))
+            if len(items) > limit:
+                break
+    return dict(untrusted=True, order="import time descending", history=items[:limit], more=len(items) > limit)
+
+
+def links(db, labels):
+    from itertools import combinations
+    require(2 <= len(labels) <= 16, "Supply 2 to 16 entities")
+    rules, owners = {}, set()
+    for label in labels:
+        parts = [s.strip().casefold() for s in label.split("=")]
+        require(len(label) <= 120 and all(parts) and not owners.intersection(parts), "Ambiguous entity")
+        owners.update(parts)
+        rules[parts[0]] = re.compile(r"(?<![\w-])(?:" + "|".join(map(re.escape, parts)) + r")(?![\w-])")
+    edges = {}
+    for item in rf.records(db, "pattern"):
+        text = item["text"].casefold()
+        for pair in combinations((n for n, rule in rules.items() if rule.search(text)), 2):
+            edge = edges.setdefault(pair, dict(labels=pair, refs=[], count=0))
+            edge["count"] += 1
+            if len(edge["refs"]) < 5:
+                edge["refs"].append(item["id"])
+    return dict(untrusted=True, meaning="co-mention only", edges=list(edges.values()))
+
+
+def execute27(db, a):
+    if a.command == "memory-timeline":
+        return timeline(db, a.topic, a.as_of, a.event_through, a.limit)
+    return links(db, a.entities)

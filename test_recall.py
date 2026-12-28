@@ -72,3 +72,30 @@ class Hybrid(RoomCase):
             with self.assertRaises(ValueError):
                 self.act("memory-index", "small", json.dumps({key: v}))
         self.assertEqual(self.act("memory-search", "compass")["hits"][0]["id"], "n1")
+
+
+class Temporal(RoomCase):
+    def test_history(self):
+        self.act("note", "Tram at noon", "--source", "plan")
+        self.act("note", "Tram at dusk", "--source", "receipt", "--supersedes", 1)
+        h = self.act("memory-timeline", "tram")["history"]
+        self.assertEqual({x["id"]: x["superseded_by"] for x in h}, {"n1": "n2", "n2": None})
+        self.assertFalse(self.act("memory-timeline", "tram", "--as-of", "2001-01-01")["history"])
+        self.assertFalse(self.act("memory-timeline", "tram", "--event-through", "2099-12-31")["history"])
+        with self.assertRaises(ValueError):
+            self.act("memory-timeline", "tram", "--as-of", "2021-02-29")
+
+    def test_entity_boundaries(self):
+        for body in ("Leo at Pier", "Leon at Pier", "Leo at Pier2"):
+            self.act("note", body, "--source", "sample")
+        edge = self.act("memory-links", "Leonard=Leo", "Pier")["edges"][0]
+        self.assertEqual(edge["refs"], ["n1"])
+        with self.assertRaises(ValueError):
+            self.act("memory-links", "Leonard=Leo", "LEO")
+
+    def test_chat_dates(self):
+        path = self.base / "log"
+        path.write_text(json.dumps(dict(speaker="pilot", time="2022-05-06", text="Gate closed")))
+        self.act("ingest", "airfield", path, "--kind", "chat")
+        item = self.act("memory-timeline", "Gate", "--event-through", "2022-05-06")["history"][0]
+        self.assertEqual((item["line"], item["day"]), (1, "2022-05-06"))

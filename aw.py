@@ -30,7 +30,7 @@ import reflection
 import recall
 from functools import lru_cache
 
-VERSION = "0.26.0"
+VERSION = "0.27.0"
 SOURCE = Path(__file__).resolve()
 DB = "work.sqlite3"
 SCHEMA = """
