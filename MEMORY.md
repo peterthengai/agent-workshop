@@ -61,3 +61,14 @@ For short answers, memory-query REQUEST --question TEXT returns system and user 
 ### Practical boundaries
 
 The memory features target local rooms. Explicit searches and timeline operations scan current records or history. Vector storage consumes database space. Never treat a co-mention, shared wording, similarity score or automatic draft as an established fact. A repeated observation can come from one source. For failures, look for independent evidence and successful controls. Use private storage for inputs and receipts.
+
+## Review before action
+
+Use a short topic for focused startup. A missing field_status is unknown. A scan limit calls for explicit retrieval. Field coverage concerns matching structured records only.
+
+    python aw.py --actor user memory-search "Which hall?" --source-group "event-log"
+    python aw.py --actor user memory-preflight "archive invoices" --impact consequential
+
+Grouped retrieval is experimental. Give it an exact, narrowly scoped source with a common subject. A word match opens that group to include updates using different language. The strongest match and recent records by insertion ID have priority. It returns up to 12 records by default within the JSON budget. An explicit limit still applies. Partial coverage includes clipped excerpts. Even full group coverage cannot establish truth or coverage of other sources. Use ordinary search across sources. Its default stays at four.
+
+Before a write inspect the task with show. The preflight field recommends source review for reads, readback for local changes, and scope confirmation and independent verification for consequential changes. Hosts must classify the actual action and enforce all existing approvals. An advisory never grants permission. A repeated failure warning requires two other tasks matching all significant title terms, at least two terms and the latest reviewed outcome per task in the last 512 events. Successful controls are shown alongside failures. The older review_hint supports broad exploration and can match one term. Silence cannot establish safety.

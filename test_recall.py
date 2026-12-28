@@ -48,6 +48,62 @@ class Signals(RoomCase):
         self.assertEqual(self.act("memory-review")["signals"][0]["kind"], "recurring-failure")
 
 
+class Preflight(RoomCase):
+    failure = Signals.failure
+    note = Signals.note
+
+    def test_scope_controls_and_authority(self):
+        self.failure("Archive monthly invoices")
+        self.failure("Archive monthly statements")
+        self.failure("Archive monthly logs", "verified", "opened")
+        def before(topic):
+            return self.act("memory-preflight", topic, "--impact", "local")
+        self.assertNotIn("warning", before("Archive"))
+        self.assertNotIn("warning", before("Archive receipts"))
+        self.assertNotIn("warning", before("No readback"))
+        out = before("Archive monthly")
+        self.assertFalse(out["authorized"])
+        self.assertEqual(out["warning"]["count"], 2)
+        self.assertEqual(len(out["warning"]["controls"]), 1)
+        self.assertNotIn("warning", self.act("show", 1)["preflight"])
+
+    def test_review_tiers_and_pause(self):
+        self.act("add", "Archive files", "--consequential")
+        self.act("add", "Archive files")
+        strong = self.act("show", 1)["preflight"]
+        self.assertIn("independent_verification", strong["checks"])
+        self.assertFalse(strong["authorized"])
+        self.assertEqual(self.act("show", 2)["preflight"]["impact"], "local")
+        self.assertEqual(self.act("memory-preflight", "Archive files", "--impact", "read")["checks"],
+                         ["check_sources"])
+        self.act("stop")
+        self.assertNotIn("preflight", self.act("show", 1))
+        with self.assertRaises(ValueError):
+            self.act("memory-preflight", "Archive files", "--impact", "read")
+
+    def test_group_expansion_and_limits(self):
+        self.note("Hall Cedar")
+        self.note("Hall Cedar confirmed " + "details " * 18)
+        self.note("Moved to Pine")
+        self.act("note", "Hall false lead", "--source", "another")
+        def get(*args):
+            return self.act("memory-search", "Which hall?", "--source-group", "log", *args)
+        self.assertEqual(get()["coverage"], "all_current_in_group")
+        self.assertEqual({r["id"] for r in get()["hits"]}, {"n1", "n2", "n3"})
+        self.assertEqual([r["id"] for r in get("--limit", 2)["hits"]], ["n1", "n3"])
+        self.assertEqual(get("--limit", 2)["omitted"], 1)
+        self.assertEqual(get("--budget", 400)["coverage"], "partial")
+        self.assertEqual(self.act("memory-search", "other", "--source-group", "log")["hits"], [])
+        self.assertNotIn("coverage", self.act("memory-search", "Hall"))
+
+    def test_group_depth_and_excerpt(self):
+        for i in range(6):
+            self.note(f"Route {i}")
+        self.assertEqual(len(self.act("memory-search", "Route", "--source-group", "log")["hits"]), 6)
+        self.note("Route " + "road " * 150)
+        self.assertEqual(self.act("memory-search", "Route", "--source-group", "log")["coverage"], "partial")
+
+
 class Hybrid(RoomCase):
     def test_question_words_do_not_displace_topic(self):
         for text in ("What is the time?", "The door is open", "Oxygen levels"):

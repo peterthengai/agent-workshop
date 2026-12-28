@@ -283,7 +283,8 @@ def commands26(cmd, content, label):
     p.add_argument("query", type=content)
     p.add_argument("--vector", type=content)
     p.add_argument("--provider", type=label)
-    p.add_argument("--limit", type=int, default=4)
+    p.add_argument("--limit", type=int)
+    p.add_argument("--source-group", type=content, help="Include the exact source's other current records")
     p.add_argument("--budget", type=int, default=3600)
     for op in ("memory-missing", "memory-index"):
         p = cmd.add_parser(op)
@@ -419,12 +420,64 @@ def search(db, query, provider=None, direction=None, limit=4, budget=3600):
     return result
 
 
+def grouped(db, query, source, limit=12, budget=3600):
+    """Expand only a caller-selected packet. A later correction may share no words."""
+    from record_context import window
+    require(1 <= limit <= 20 and 400 <= budget <= 12000 and 0 < len(query) <= 500
+            and source.strip() and len(source) <= 256, "Invalid grouped search bounds")
+    terms = rf.terms(query) - _COMMON or rf.terms(query)
+    require(terms, "Empty search")
+    # Keep the strongest direct hit plus a bounded tail, independently per record kind.
+    from collections import deque
+    tails = {k: deque(maxlen=limit) for k in ("n", "p")}
+    best, score, count = None, 0, 0
+    for row in rf.records(db, "pattern"):
+        if row["source"] != source:
+            continue
+        count += 1
+        tails[row["id"][0]].append(row)
+        overlap = len(terms & rf.terms(row["text"]))
+        if overlap > score:
+            best, score = row, overlap
+    out = dict(untrusted=True, authorized=False, coverage="no_match", omitted=count, hits=[])
+    if best is None:
+        return out
+    out["coverage"] = "partial"
+    ordered = {best["id"]: best}
+    for i in range(1, limit + 1):
+        for tail in tails.values():
+            if i <= len(tail):
+                ordered[tail[-i]["id"]] = tail[-i]
+    partial = False
+    for row in ordered.values():
+        body = row.pop("text")
+        excerpt = window(body, query, 360)
+        row.update(excerpt=excerpt, partial=excerpt != body)
+        out["hits"].append(row)
+        if len(encode(out)) + 4 > budget:
+            out["hits"].pop()
+            continue
+        partial |= row["partial"]
+        out["omitted"] -= 1
+        if len(out["hits"]) == limit:
+            break
+    if not partial and not out["omitted"]:
+        out["coverage"] = "all_current_in_group"
+    if len(encode(out)) + 2 > budget:
+        out["coverage"] = "partial"
+    return out
+
+
 def execute26(db, a):
     if a.command == "memory-missing":
         return missing_batch(db, a.provider)
     if a.command == "memory-index":
         return index(db, a.provider, a.vectors)
-    return search(db, a.query, a.provider, json.loads(a.vector) if a.vector else None, a.limit, a.budget)
+    if a.source_group is not None:
+        require(a.provider is None and a.vector is None, "Grouped search is lexical only")
+        return grouped(db, a.query, a.source_group, 12 if a.limit is None else a.limit, a.budget)
+    return search(db, a.query, a.provider, json.loads(a.vector) if a.vector else None,
+                  4 if a.limit is None else a.limit, a.budget)
 
 
 OPS27 = {"memory-timeline", "memory-links"}
@@ -607,7 +660,7 @@ def execute28(db, a):
     return summary(db, a.topic, a.budget)
 
 
-OPS29 = {"memory-coach"}
+OPS29 = {"memory-coach", "memory-preflight"}
 READS.update(OPS29)
 SUGGESTIONS = {
     "cross-source": "Check whether separate sources describe the same theme.",
@@ -624,6 +677,9 @@ SUGGESTIONS = {
 
 
 def commands29(cmd, content, label):
+    p = cmd.add_parser("memory-preflight", help="Check prior outcomes before an action")
+    p.add_argument("topic", type=content)
+    p.add_argument("--impact", choices=TIERS, required=True)
     cmd.add_parser("memory-coach", help="Compare repeated failures with controls and reviewed methods"
                    ).add_argument("topic", type=content)
 
@@ -660,7 +716,40 @@ def coach(db, topic):
                 suggestion=SUGGESTIONS["recurring-failure"] if repeated else None)
 
 
+TIERS = {
+    "read": ["check_sources"],
+    "local": ["check_sources", "read_back"],
+    "consequential": ["check_sources", "confirm_scope_and_authority", "independent_verification", "read_back"],
+}
+
+
+def preflight(db, topic, impact, exclude=None):
+    """Advisory only. Never infer authority, impact or intent from private prose."""
+    require(impact in TIERS and not paused(db), "Unavailable review")
+    result = dict(impact=impact, checks=TIERS[impact].copy(), authorized=False, untrusted=True)
+    scope = rf.terms(topic) - _COMMON - {"please", "again", "new", "check", "update"}
+    if len(scope) < 2 or len(topic) > 120:
+        return dict(result, history="insufficient_scope")
+    outcomes = {}
+    for key, task, action, title in db.execute("""
+            SELECT e.id,t.id,e.action,t.title FROM events e JOIN tasks t ON e.task=t.id
+            ORDER BY e.id DESC LIMIT 512"""):
+        if task == exclude or task in outcomes or action not in rf.FAILURES | {"verified", "approve"}:
+            continue
+        if scope <= rf.terms(title):
+            outcomes[task] = (action in rf.FAILURES, f"e{key}")
+    failed = [ref for bad, ref in outcomes.values() if bad]
+    controls = [ref for bad, ref in outcomes.values() if not bad]
+    if len(failed) >= 2:
+        result["warning"] = dict(reason="repeated_failure", tentative=True, evidence=failed[:3],
+                                 controls=controls[:3], count=len(failed))
+    return dict(result, history="recent_events" if db.execute(
+        "SELECT 1 FROM events LIMIT 1 OFFSET 512").fetchone() else "task_titles")
+
+
 def execute29(db, a):
+    if a.command == "memory-preflight":
+        return preflight(db, a.topic, a.impact)
     return coach(db, a.topic)
 
 

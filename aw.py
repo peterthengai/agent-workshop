@@ -205,6 +205,8 @@ def execute(db, a):
         require(result, "Task not found")
         return {**result[0], **task_states(db, a.task)[0], **validity.history(db, a.task),
                 **recall.advice(db, result[0]["title"]),
+                **({} if recall.paused(db) else {"preflight": recall.preflight(
+                    db, result[0]["title"], "consequential" if result[0]["consequential"] else "local", a.task)}),
                 "controls": rows(db, "SELECT * FROM scope_log WHERE kind='task' AND item=?", str(a.task)),
                 "history": rows(db, "SELECT * FROM events WHERE task=? ORDER BY id", a.task),
                 "sources": rows(db, "SELECT * FROM source_history WHERE task=? ORDER BY id", a.task)}
