@@ -24,3 +24,10 @@ memory-links "West Port=Westport" Ferry returns up to five examples per pair of 
 memory-summary TOPIC groups matching current text, shows up to five references and withholds conflicting structured values. Check omissions and inspect the original sources. Mentions can describe one event. Focused startup adds matching structured fields when space allows. The snapshot is computed on read, without rewriting evidence.
 
 Changes matching a recent hypothesis can enqueue reconsider with an h reference. This watches the latest proposal per scope among 64 recent entries and up to 128 passages of an edited document. Always inspect memory-history ID and reflections ID for authoritative freshness. A previous keep remains historical. Gather and save a new reflection against fresh evidence, keeping the old proposal available for comparison. Rejections stop automatic prompts for that proposal. A new model inference always requires a host.
+
+
+## 0.29 • Review and reuse
+
+brief and startup surface review work without dispatch. memory-review includes a next check for each signal. memory-coach TOPIC compares failed or disputed reviews across distinct tasks with successful controls, including later successes on the same task. Historical counts are not an error rate. Inspect each task's review history. Similar titles can refer to unrelated work. Task inspection can surface hints for matching words.
+
+After a successful correction use distill NAME TASK --step TEXT and have a separate reviewer use decide-lesson NAME approve --proof TEXT. Only current approved methods appear in coaching. Inspect skill NAME before use. A review signal or a skill cannot authorize execution.

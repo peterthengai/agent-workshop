@@ -131,3 +131,38 @@ class Consolidation(RoomCase):
             self.act("note", "Towpath " + str(i) + "w" * 800, "--source", "test")
         out = self.act("memory-summary", "towpath", "--budget", 400)
         self.assertGreater(out["omitted"], 0)
+
+
+class Learning(RoomCase):
+    failure = Signals.failure
+
+    def test_comparison(self):
+        self.failure("Archive draft")
+        self.failure("Archive image")
+        self.failure("Archive table", "verified", "opened")
+        self.assertEqual(self.act("brief")["memory_review"]["count"], 1)
+        m = self.act("memory-coach", "archive")
+        self.assertTrue(m["repeated"])
+        self.assertEqual((len(m["evidence"]), len(m["controls"])), (2, 1))
+        self.assertFalse(m["authorized"])
+        self.assertFalse(self.act("memory-coach", "unrelated")["repeated"])
+        self.act("add", "Archive revised")
+        self.assertTrue(self.act("show", 4)["review_hint"]["repeated"])
+
+    def test_approved_only(self):
+        self.act("add", "Archive samples")
+        token = self.act("claim", 1)["claim"]
+        self.act("finish", 1, "--claim", token, "--evidence", "checked")
+        self.act("distill", "method", 1, "--step", "Compare count")
+        self.assertFalse(self.act("memory-coach", "archive")["methods"])
+        self.act("decide-lesson", "method", "approve", "--proof", "verified", who="peer")
+        self.assertEqual(self.act("memory-coach", "archive")["methods"], ["method"])
+        self.act("stop")
+        self.assertNotIn("review_hint", self.act("show", 1))
+
+    def test_goal_complete(self):
+        self.goal()
+        self.act("add", "Prepare summary", "--goal", "plan", 1)
+        token = self.act("claim", 1)["claim"]
+        self.act("finish", 1, "--claim", token, "--evidence", "done")
+        self.assertEqual(self.act("memory-review")["signals"][0]["kind"], "goal-complete")

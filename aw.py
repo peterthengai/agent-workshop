@@ -30,7 +30,7 @@ import reflection
 import recall
 from functools import lru_cache
 
-VERSION = "0.28.0"
+VERSION = "0.29.0"
 SOURCE = Path(__file__).resolve()
 DB = "work.sqlite3"
 SCHEMA = """
@@ -204,6 +204,7 @@ def execute(db, a):
         result = rows(db, "SELECT * FROM tasks WHERE id=?", a.task)
         require(result, "Task not found")
         return {**result[0], **task_states(db, a.task)[0], **validity.history(db, a.task),
+                **recall.advice(db, result[0]["title"]),
                 "controls": rows(db, "SELECT * FROM scope_log WHERE kind='task' AND item=?", str(a.task)),
                 "history": rows(db, "SELECT * FROM events WHERE task=? ORDER BY id", a.task),
                 "sources": rows(db, "SELECT * FROM source_history WHERE task=? ORDER BY id", a.task)}
@@ -246,7 +247,8 @@ def execute(db, a):
     if op in evidence.ALL:
         return evidence.execute(db, a)
     if op in dispatch.ALL:
-        return dispatch.execute(db, a, engine.state, resume, engine.verify)
+        result = dispatch.execute(db, a, engine.state, resume, engine.verify)
+        return recall.brief(db, result) if op == 'brief' else result
     return engine.control(db, a, search)
 
 

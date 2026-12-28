@@ -25,6 +25,7 @@ def commands(cmd, content, label):
     commands26(cmd, content, label)
     commands27(cmd, content, label)
     commands28(cmd, content, label)
+    commands29(cmd, content, label)
     # Register extensions
 
 
@@ -102,8 +103,8 @@ def observe(db, a, result):
                 if task != last[1] and action in rf.FAILURES and words(title) & words(last[3]):
                     signal(db, "recurring-failure", [f"e{eid}", f"e{last[0]}"])
                     break
-        if last[4] and last[5] == "done" and not db.execute(
-                "SELECT 1 FROM tasks WHERE goal=? AND stage!='done'", (last[4],)).fetchone():
+        if last[4] and last[5] in ("done", "accepted") and not db.execute(
+                "SELECT 1 FROM tasks WHERE goal=? AND stage NOT IN ('done','accepted')", (last[4],)).fetchone():
             signal(db, "goal-complete", [f"e{last[0]}"])
     track_changes(db, a, result)
     # Observe extensions
@@ -144,6 +145,8 @@ def execute(db, a):
     require(not paused(db), "Workspace paused")
     if a.command == "memory-review":
         items = pending(db)
+        for item in items:
+            item["suggestion"] = SUGGESTIONS.get(item["kind"])
         return dict(untrusted=True, signals=items, saturated=len(items) == LIMIT)
     if a.command == "memory-pick":
         item = next((r for r in pending(db) if not r["reserved"]), None)
@@ -154,6 +157,7 @@ def execute(db, a):
         db.execute("UPDATE memory_signals SET picked=?, session=? WHERE id=?", (a.actor, a.session, item["id"]))
         item["reserved"] = True
         require(item in pending(db), "Reservation readback failed")
+        item["suggestion"] = SUGGESTIONS.get(item["kind"])
         return dict(untrusted=True, signal=item, remaining=1-used)
     if a.command == "memory-close":
         require(exists(db, "memory_signals") and len(a.proof) <= 500, "Missing signal or oversized proof")
@@ -168,6 +172,8 @@ def execute(db, a):
         return execute27(db, a)
     if a.command in OPS28:
         return execute28(db, a)
+    if a.command in OPS29:
+        return execute29(db, a)
     raise ValueError("Unknown memory operation")
 
 
@@ -457,3 +463,67 @@ def execute28(db, a):
     if a.command == "memory-history":
         return history(db, a.id)
     return summary(db, a.topic, a.budget)
+
+
+OPS29 = {"memory-coach"}
+READS.update(OPS29)
+SUGGESTIONS = {
+    "correction": "Check earlier conclusions that cited the replaced note.",
+    "source-revision": "Recheck cited passages against the replacement.",
+    "possible-preference": "Check for exceptions and a change in circumstances.",
+    "possible-conflict": "Resolve the conflicting field before using it.",
+    "recurring-failure": "Compare both reviews with a successful control before proposing a check.",
+    "goal-complete": "Review which checks helped and whether any method is reusable.",
+    "reconsider": "Re-evaluate the hypothesis with fresh evidence."
+}
+
+
+def commands29(cmd, content, label):
+    cmd.add_parser("memory-coach", help="Compare repeated failures with controls and reviewed methods"
+                   ).add_argument("topic", type=content)
+
+
+def coach(db, topic):
+    import harness
+    wanted = rf.terms(topic)
+    require(wanted and len(topic) <= 120, "Invalid topic")
+    negative, positive = {}, {}
+    for event in rf.records(db, "failure"):
+        if wanted <= rf.terms(event["text"]):
+            bucket = negative if event["action"] in rf.FAILURES else positive
+            bucket[event["source"]] = event["id"]
+    signals = list(negative.values())
+    controls = list(positive.values())
+    methods = []
+    if harness.installed(db):
+        for row in harness.proposals(db):
+            if row["decision"] == "approve" and row["current"] and wanted <= rf.terms(row["title"]):
+                methods.append(row["name"])
+    repeated = len(signals) >= 2
+    return dict(untrusted=True, tentative=True, authorized=False, repeated=repeated,
+                failed_or_disputed_tasks=len(signals), successful_reviews_by_task=len(controls),
+                evidence=signals[-5:], controls=controls[-5:], methods=methods[:3],
+                suggestion=SUGGESTIONS["recurring-failure"] if repeated else None)
+
+
+def execute29(db, a):
+    return coach(db, a.topic)
+
+
+def advice(db, title):
+    if paused(db) or not exists(db, "memory_signals"):
+        return {}
+    candidates = sorted(words(title), key=lambda w: (-len(w), w))
+    for topic in [w for w in candidates if len(w) <= 120][:3]:
+        item = coach(db, topic)
+        if item["repeated"] or item["methods"]:
+            return {"review_hint": dict(item, matched_term=topic)}
+    return {}
+
+
+def brief(db, result):
+    if not paused(db) and not result.get("startup", {}).get("missing"):
+        queue = pending(db)
+        if queue:
+            result["memory_review"] = dict(count=len(queue), first=queue[0]["kind"], authorized=False)
+    return result

@@ -8,7 +8,7 @@ See [memory operations](MEMORY.md) for automatic checks and optional review.
 
 Use [reflection](REFLECTION.md) to review patterns, changes and recurring failures with cited evidence in a local room.
 
-**0.28.0 experimental.** Python 3.10+ with SQLite FTS5. No package installation,
+**0.29.0 experimental.** Python 3.10+ with SQLite FTS5. No package installation,
 API keys, or background processes. Tested on Windows with Python 3.14.
 Use [operations](OPERATIONS.md) for agent discovery, bounded work, local model
 review, spending controls, emergency stop and recovery. The controls only apply
