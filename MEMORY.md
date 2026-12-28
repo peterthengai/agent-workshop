@@ -45,6 +45,10 @@ The operations are search, timeline, coach, summary and reflect. Only reflect ac
 
 Review shows two small rule-based drafts. These are tentative suggestions derived from signal types. Reviewing does not create facts or authorize actions. Separate imported chats can raise a cross-source hint based on three shared terms in a bounded sample. Check actual passages and speakers. A host may request a scoped reflect packet, apply a constrained decoder and validate the response via reflect-save. Keep budgets and permissions in the host. No continuous monitoring or model invocation is included.
 
+When an actor opens an optional capture session after 30 days away, the room flags one earlier hypothesis for a freshness check. This depends on the recorded session close. Review hints deduplicate by evidence. A stale reflection has no current confidence. Repeated corrections in a note chain can trigger a check on a similar task. To defer a reservation while the host is busy use memory-pick SESSION --busy. The host owns load detection.
+
+For short answers, memory-query REQUEST --question TEXT returns system and user messages for a host. It puts evidence before the question. The host must enforce its own token limit, keep evidence separate from permissions and validate answers. Use the reflection schema for structured interpretations.
+
 ### Migration procedure
 
 1. Keep the original installation closed to writers. Run memory-inventory if available. Use backup VAULT in the original room, outside Git. Record its trusted SHA-256 separately.

@@ -177,6 +177,63 @@ class Learning(RoomCase):
         self.assertEqual(self.act("memory-review")["signals"][0]["kind"], "goal-complete")
 
 
+class Continuity(RoomCase):
+    def test_return(self):
+        import sqlite3
+        self.act("session-open", "first")
+        for body in ("Canal drying", "Canal dry"):
+            self.act("note", body, "--source", "test")
+        packet = self.act("reflect", "Canal")
+        proposal = dict(claim="Drought possible", alternative="Drainage", uncertainty="Cause unclear",
+                        support=["n1", "n2"], counter=[], neutral=[], confidence="low")
+        self.act("reflect-save", "Canal", "--snapshot", packet["snapshot"], "--proposal", json.dumps(proposal))
+        self.act("session-close", "first")
+        self.act("session-open", "next")
+        self.assertFalse(self.act("memory-review")["signals"])
+        self.act("session-close", "next")
+        self.assertEqual(self.act("memory-history", 1)["current_confidence"], "low")
+        self.act("note", "Canal flooded", "--source", "test")
+        self.assertIsNone(self.act("memory-history", 1)["current_confidence"])
+        # Simulate elapsed time only in a disposable in-memory database.
+        import recall
+        from contextlib import closing
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.executescript("""
+                CREATE TABLE sessions(actor,closed);
+                INSERT INTO sessions VALUES('guest',datetime('now','-31 days'));
+                CREATE TABLE reflections(id,scope,decision,created);
+                INSERT INTO reflections VALUES(1,'demo','keep',datetime('now','-32 days'));
+            """)
+            recall.after_absence(db, "other")
+            self.assertFalse(recall.pending(db))
+            for i in range(2):
+                recall.after_absence(db, "guest")
+            self.assertEqual([x["kind"] for x in recall.pending(db)], ["return-review"])
+
+    def test_correction_chain(self):
+        self.act("note", "Harbor north", "--source", "map")
+        for key, side in enumerate(("east", "south"), 1):
+            self.act("note", "Harbor "+side, "--source", "map", "--supersedes", key)
+        self.assertTrue(self.act("memory-pick", "first", "--busy")["deferred"])
+        result = self.act("memory-review")
+        self.assertEqual(result["signals"][1]["kind"], "repeated-correction")
+        self.assertFalse(result["signals"][0]["reserved"])
+        self.assertEqual(result["drafts"][1]["common_terms"], ["harbor"])
+        self.assertEqual(self.act("memory-coach", "harbor")["corrections"], [["n1", "n2", "n3"]])
+        self.act("add", "Check harbor")
+        self.assertTrue(self.act("show", 1)["review_hint"]["correction_check"])
+
+    def test_prompt(self):
+        self.act("note", "Departure 0900", "--source", "log")
+        request = json.dumps(dict(protocol="aw.memory/1", op="search", topic="Departure"))
+        out = self.act("memory-query", request, "--question", "Which time?")
+        self.assertFalse(out["authorized"])
+        self.assertIn("0900", out["messages"][1]["content"])
+        self.assertTrue(out["messages"][1]["content"].endswith("Which time?"))
+        with self.assertRaises(ValueError):
+            self.act("memory-query", request, "--question", "A"*501)
+
+
 class Adapters(RoomCase):
     def test_versioned_reads(self):
         self.act("note", "Raven arrived", "--source", "fiction")
