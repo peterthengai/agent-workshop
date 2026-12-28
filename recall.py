@@ -24,6 +24,7 @@ def commands(cmd, content, label):
     p.add_argument("--proof", type=content, required=True)
     commands26(cmd, content, label)
     commands27(cmd, content, label)
+    commands28(cmd, content, label)
     # Register extensions
 
 
@@ -104,6 +105,7 @@ def observe(db, a, result):
         if last[4] and last[5] == "done" and not db.execute(
                 "SELECT 1 FROM tasks WHERE goal=? AND stage!='done'", (last[4],)).fetchone():
             signal(db, "goal-complete", [f"e{last[0]}"])
+    track_changes(db, a, result)
     # Observe extensions
 
 
@@ -123,6 +125,12 @@ def hint(db, a, output):
         output["review_pending"] = len(queue)
         if not a.full and len(encode(output)) + 2 > a.budget:
             del output["review_pending"]
+    if a.query and len(a.query) <= 120 and rf.terms(a.query) and not output.get("capped"):
+        brief = summary(db, a.query, 900)
+        if brief["fields"]:
+            output["field_review"] = brief["fields"]
+            if not a.full and len(encode(output)) + 2 > a.budget:
+                del output["field_review"]
 
 
 def verify(db):
@@ -158,6 +166,8 @@ def execute(db, a):
         return execute26(db, a)
     if a.command in OPS27:
         return execute27(db, a)
+    if a.command in OPS28:
+        return execute28(db, a)
     raise ValueError("Unknown memory operation")
 
 
@@ -350,3 +360,100 @@ def execute27(db, a):
     if a.command == "memory-timeline":
         return timeline(db, a.topic, a.as_of, a.event_through, a.limit)
     return links(db, a.entities)
+
+
+OPS28 = {"memory-summary", "memory-history"}
+READS.update(OPS28)
+
+
+def commands28(cmd, content, label):
+    p = cmd.add_parser("memory-summary", help="Consolidate current claims and surface disagreements")
+    p.add_argument("topic", type=content)
+    p.add_argument("--budget", default=3200, type=int)
+    p = cmd.add_parser("memory-history", help="Compare historical proposals with current evidence")
+    p.add_argument("id", type=int)
+
+
+def track_changes(db, a, result):
+    if not rf.installed(db) or not result:
+        return
+    if a.command == "note":
+        kind, key = "n", result["note"]
+    elif a.command == "ingest" and result.get("changed"):
+        kind = "d"
+        key = db.execute("SELECT id FROM current_docs WHERE name=?", (a.name,)).fetchone()[0]
+    elif a.command in ("review", "verify"):
+        kind = "e"
+        key = db.execute("SELECT max(id) FROM events WHERE task=?", (a.task,)).fetchone()[0]
+    else:
+        return
+    # Match just the changed material against the latest proposal per recent scope.
+    watched = {}
+    for i, scope, decision in db.execute("SELECT id,scope,decision FROM reflections ORDER BY id DESC LIMIT 64"):
+        watched.setdefault(scope, (i, decision))
+    if kind == "d":
+        rows = db.execute("""SELECT body FROM passages WHERE doc=? OR doc=(
+                          SELECT previous FROM documents WHERE id=?) LIMIT 128""", (key, key))
+    elif kind == "e":
+        rows = db.execute("SELECT t.title||' | '||e.proof FROM events e JOIN tasks t ON t.id=e.task WHERE e.id=?",
+                          (key,))
+    else:
+        rows = db.execute("SELECT body FROM notes WHERE id=? OR id=?", (key, a.supersedes))
+    changed = [rf.terms(r[0]) for r in rows]
+    for scope, (i, decision) in watched.items():
+        topic, focus, lens = json.loads(scope)
+        if decision == "reject" or (lens == "failure") != (kind == "e"):
+            continue
+        wanted = rf.terms(topic) | rf.terms(focus)
+        if any(wanted <= terms for terms in changed):
+            signal(db, "reconsider", [f"h{i}", f"{kind}{key}"])
+
+
+def history(db, key):
+    current = rf.inspect(db, key)
+    scope = encode(current["scope"])
+    rows = db.execute("""SELECT id,decision,revision FROM reflections WHERE scope=?
+                         ORDER BY id DESC LIMIT 25""", (scope,))
+    items = [dict(id=i, decision=d, same_evidence=r == current["revision"]) for i, d, r in rows]
+    return dict(untrusted=True, tentative=True, inspected=key, stale=current["stale"],
+                delta=current.get("delta"), latest=items[0]["id"], recent=items)
+
+
+def summary(db, topic, budget):
+    from record_context import window
+    wanted = rf.terms(topic)
+    require(400 <= budget <= 12000 and wanted and len(topic) <= 120, "Invalid summary bounds")
+    groups, fields = {}, {}
+    for row in rf.records(db, "pattern"):
+        body = row["text"]
+        if not wanted <= rf.terms(body):
+            continue
+        ref = row["id"]
+        key = " ".join(body.split())
+        group = groups.setdefault(key, dict(excerpt=window(body, topic, 220), refs=[], mentions=0))
+        group["mentions"] += 1
+        if len(group["refs"]) < 5:
+            group["refs"].append(ref)
+        for field, value in facts(body).items():
+            fields.setdefault(field, {}).setdefault(value, []).append(ref)
+    out = dict(untrusted=True, tentative=True, fields=[], groups=[], omitted=len(groups)+len(fields))
+    def insert(name, item):
+        out[name].append(item)
+        if len(encode(out))+2 > budget:
+            out[name].pop()
+        else:
+            out["omitted"] -= 1
+    for (ref, field), values in sorted(fields.items(), key=lambda kv: -len(kv[1])):
+        conflict = len(values) > 1
+        insert("fields", dict(ref=ref, field=field, conflict=conflict,
+                              value=None if conflict else json.loads(next(iter(values))),
+                              refs=[refs[0] for refs in values.values()][:5]))
+    for item in sorted(groups.values(), key=lambda g: -g["mentions"]):
+        insert("groups", item)
+    return out
+
+
+def execute28(db, a):
+    if a.command == "memory-history":
+        return history(db, a.id)
+    return summary(db, a.topic, a.budget)

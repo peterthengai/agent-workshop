@@ -17,3 +17,10 @@ memory-search QUERY uses current terms. Supply --provider NAME --vector JSON to 
 memory-timeline TOPIC --as-of YYYY-MM-DD shows what was imported by the end of that UTC day, including historical matches and explicit successor IDs. Passage revisions point to documents (d), not equivalent passage lines. Use --event-through YYYY-MM-DD for a separate source-day cutoff. This excludes undated material. Inspect original evidence, especially for timestamps and edited documents.
 
 memory-links "West Port=Westport" Ferry returns up to five examples per pair of controlled names found in the same current passage or note. An edge establishes only co-mention. No identities or relationships are inferred.
+
+
+## 0.28 • Consolidation on use
+
+memory-summary TOPIC groups matching current text, shows up to five references and withholds conflicting structured values. Check omissions and inspect the original sources. Mentions can describe one event. Focused startup adds matching structured fields when space allows. The snapshot is computed on read, without rewriting evidence.
+
+Changes matching a recent hypothesis can enqueue reconsider with an h reference. This watches the latest proposal per scope among 64 recent entries and up to 128 passages of an edited document. Always inspect memory-history ID and reflections ID for authoritative freshness. A previous keep remains historical. Gather and save a new reflection against fresh evidence, keeping the old proposal available for comparison. Rejections stop automatic prompts for that proposal. A new model inference always requires a host.

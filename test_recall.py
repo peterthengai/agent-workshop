@@ -99,3 +99,35 @@ class Temporal(RoomCase):
         self.act("ingest", "airfield", path, "--kind", "chat")
         item = self.act("memory-timeline", "Gate", "--event-through", "2022-05-06")["history"][0]
         self.assertEqual((item["line"], item["day"]), (1, "2022-05-06"))
+
+
+class Consolidation(RoomCase):
+    def test_conflicting_equipment(self):
+        for slot in (4, 4, 5):
+            self.act("note", json.dumps({"ref": "Kit82", "facts": {"slot": slot}}), "--source", "test")
+        output = self.act("memory-summary", "Kit82")
+        self.assertEqual(output["groups"][0]["mentions"], 2)
+        self.assertIsNone(output["fields"][0]["value"])
+        self.assertTrue(self.act("startup", "--query", "Kit82")["field_review"][0]["conflict"])
+        self.act("note", "withdrawn", "--supersedes", 3, "--source", "test")
+        self.assertEqual(self.act("memory-summary", "Kit82")["fields"][0]["value"], 4)
+
+    def test_reconsider(self):
+        for text in ("Canal blocked", "Canal closed"):
+            self.act("note", text, "--source", "test")
+        p = self.act("reflect", "canal")
+        proposal = dict(claim="Possible delay", alternative="One incident", uncertainty="Duration unclear",
+                        support=["n1", "n2"], counter=[], neutral=[], confidence="low")
+        self.act("reflect-save", "canal", "--proposal", json.dumps(proposal), "--snapshot", p["snapshot"])
+        self.act("reflect-review", 1, "keep", "--proof", "read", who="peer")
+        self.act("note", "Unrelated", "--source", "test")
+        self.assertFalse(self.act("memory-review")["signals"])
+        self.act("note", "Canal reopened", "--source", "test")
+        self.assertEqual(self.act("memory-review")["signals"][0]["kind"], "reconsider")
+        self.assertTrue(self.act("memory-history", 1)["stale"])
+
+    def test_overflow(self):
+        for i in range(3):
+            self.act("note", "Towpath " + str(i) + "w" * 800, "--source", "test")
+        out = self.act("memory-summary", "towpath", "--budget", 400)
+        self.assertGreater(out["omitted"], 0)
