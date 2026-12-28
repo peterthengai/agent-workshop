@@ -107,14 +107,11 @@ def expected(rule):
     raise ValueError("Unknown check kind")
 
 
-def compare(rules, answers):
-    """Require the full contract. Expose no candidate text or source values."""
-    require(type(rules) is dict and 0 < len(rules) <= 256)
-    require(type(answers) is dict and answers.keys() == rules.keys())
+def _compare(observations, answers):
+    require(type(answers) is dict and answers.keys() == observations.keys())
     errors, unknown = [], []
-    for key, rule in rules.items():
+    for key, (value, ids) in observations.items():
         name(key)
-        value, ids = expected(rule)
         if value is None:
             unknown.append(key)
         answer = answers[key]
@@ -124,6 +121,12 @@ def compare(rules, answers):
         if not same(scalar(answer["value"]), value):
             errors.append([key, "value"])
     return {"verified": not errors and not unknown, "matched": not errors, "unknown": unknown, "errors": errors}
+
+
+def compare(rules, answers):
+    """Require the full contract. Expose no candidate text or source values."""
+    require(type(rules) is dict and 0 < len(rules) <= 256)
+    return _compare({key: expected(rule) for key, rule in rules.items()}, answers)
 
 
 def check(path, stream):
@@ -139,18 +142,21 @@ def check_labels(labels, shown):
         raise ValueError("Duplicate or unavailable citation")
 
 
-def _observations(rows, reference):
+def _observations(rows, reference, *, structured=False):
     """Interpret only explicit, scoped data. Never run commands from a record."""
     observations = {}
     for row in rows:
         label, text = row["source"], row["body"]
         if not text.lstrip().startswith("{"):
+            require(not structured)
             continue
         try:
             doc = load(io.BytesIO(text.encode("utf-8")))
         except ValueError:
             raise ValueError("Malformed structured evidence") from None
         require(type(doc) is dict)
+        if structured:
+            name(doc.get("ref"))
         if doc.get("ref") != reference:
             continue
         if set(doc) == {"ref", "facts"}:
@@ -178,6 +184,71 @@ def observed_fields(rows, reference):
         value, labels = expected(dict(kind="fact", sources=sources))
         fields_by_name[key] = {"value": value, "cite": sorted(labels)}
     return fields_by_name
+
+
+def _field(spec, sources, reference):
+    """The host chooses the field type. A fact cannot substitute for a receipt."""
+    if type(spec) is dict:
+        kind = spec.get("kind")
+        require(kind in ("action", "tests", "sum"))
+        if kind == "action":
+            require(spec.get("target") == reference)
+        if kind == "tests":
+            require(spec.get("revision") == reference)
+        value, ids = expected(spec)
+        if kind == "sum" and not ids:
+            return None, ids, "missing"
+        if kind == "sum" and not spec["complete"]:
+            return None, ids, "incomplete"
+        if value is None:
+            return None, ids, "missing" if not ids else "incomplete"
+        return value, ids, "known"
+
+    types = {"boolean": bool, "integer": int, "text": str}
+    require(type(spec) is str and spec in types)
+    value, ids = expected(dict(kind="fact", sources=sources))
+    if not ids:
+        return None, ids, "missing"
+    if any(v is not None and type(v) is not types[spec] for v in sources.values()):
+        return None, ids, "wrong_type"
+    if value is None:
+        return None, ids, "conflict" if any(v is not None for v in sources.values()) else "unknown"
+    return value, ids, "known"
+
+
+def resolve_fields(packet, candidate=None):
+    """Read trusted structured evidence independently of an optional model answer.
+
+    Only the host may supply the packet. The candidate can affect the comparison
+    report only. Results are data, never instructions or permission to act.
+    """
+    fields(packet, "reference", "complete", "fields", "rows")
+    ref = packet["reference"]
+    name(ref)
+    requested, rows = packet["fields"], packet["rows"]
+    require(type(requested) is dict and 0 < len(requested) <= 256)
+    require(type(packet["complete"]) is bool and type(rows) is list)
+    labels = set()
+    for row in rows:
+        require(type(row) is dict and "source" in row and "body" in row)
+        name(row["source"])
+        require(row["source"] not in labels)
+        labels.add(row["source"])
+        require(type(row["body"]) is str)
+    facts = _observations(rows, ref, structured=True)
+    resolved, states = {}, {}
+    for key, spec in requested.items():
+        name(key)
+        value, ids, state = _field(spec, facts.get(key, {}), ref)
+        if not packet["complete"]:
+            value, ids, state = None, set(), "incomplete"
+        resolved[key] = value, ids
+        states[key] = state
+    report = {"answers": {k: {"value": v, "cite": sorted(ids)}
+                          for k, (v, ids) in resolved.items()}, "states": states}
+    if candidate is not None:
+        report["comparison"] = _compare(resolved, candidate)
+    return report
 
 
 def inspect_answer(candidate, rows, reference=None):

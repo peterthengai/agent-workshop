@@ -50,7 +50,7 @@ See [memory operations](MEMORY.md) for automatic checks and optional review.
 
 Use [reflection](REFLECTION.md) to review patterns, changes and recurring failures with cited evidence in a local room.
 
-**0.30.0 experimental.** Python 3.10+ with SQLite FTS5. No package installation,
+**0.31.0 experimental.** Python 3.10+ with SQLite FTS5. No package installation,
 API keys, or background processes. Tested on Windows with Python 3.14.
 Use [operations](OPERATIONS.md) for agent discovery, bounded work, local model
 review, spending controls, emergency stop and recovery. The controls only apply
@@ -104,6 +104,56 @@ like posted_source. The host can display the independent readback with
 Free text has no automatic truth check. The host must handle omissions,
 freshness and trust in the source records. Never count unchecked fields
 as verified or retry a write because an answer was rejected.
+
+### Resolve individual fields without a model
+
+For typed relationships, source authority, partial corrections and bound
+receipts, see the [optional domain vocabulary](ONTOLOGY.md). It can also
+select current evidence for a reader before inference.
+Use `python -B aw.py ontology read` for direct answers without a model.
+Disagreements retain the competing sources and leave that field unresolved.
+
+Use `python -B aw.py resolve-fields` with a trusted JSON packet on standard
+input, or call the same reader from Python. This read-only operation works
+in a source checkout or a new room. It does not open the room database.
+
+```python
+from answer_checks import resolve_fields
+
+packet = {
+    "reference": "order-8", "complete": True,
+    "fields": {"units": "integer", "paid": "boolean", "delivery": "text"},
+    "rows": [{"source": "ledger:5", "body": '{"ref":"order-8","facts":{"units":0,"paid":false}}'}]
+}
+report = resolve_fields(packet)
+assert report["answers"]["units"] == {"value": 0, "cite": ["ledger:5"]}
+assert report["answers"]["paid"]["value"] is False
+assert report["states"]["delivery"] == "missing"
+```
+
+The host selects current, authorized rows for the exact reference and
+declares the requested types. Use unique, short identifier labels for
+sources. Rows use the structured note format above. Prose, duplicate
+labels and invalid packets fail validation. An incomplete search requires
+`complete: false`, which withholds all values. On a complete search, a
+missing field, explicit null, conflict or wrong type leaves just that
+field unresolved. Inspect `states` for `known`, `missing`, `unknown`,
+`conflict`, `wrong_type` or `incomplete`. A successful CLI exit means the
+packet was processed. Only known fields have a usable value.
+
+For derived fields, replace a type string with a host-supplied `sum`,
+`action` or `tests` rule from the next section. Scope all inputs to this
+reference. Action targets and test revisions must equal the reference.
+These rules use only their own independent observations. An empty sum
+stays unknown. Use an action rule for completion so a note cannot confirm
+its own operation. Neither a known value nor this command grants authority.
+
+Pass an optional second argument to `resolve_fields(packet, candidate)`
+to compare a model reply in the existing per-field value and cite format.
+Read `comparison` for mismatches. Only the packet determines `answers`.
+Keep the host packet separate from model input and output. Treat returned
+values as potentially private data. This reader does not authenticate
+records, interpret prose or automatically intercept client replies.
 
 ### Check a structured answer
 

@@ -1,6 +1,10 @@
 *
 !/.gitignore
 !/README.md
+!/ontology.py
+!/evidence_reader.py
+!/test_ontology.py
+!/ONTOLOGY.md
 !/AGENTS.md
 !/CURRENT.md
 !/ROADMAP.md

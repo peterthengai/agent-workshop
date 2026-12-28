@@ -25,12 +25,14 @@ import contracts
 import adoption
 import harness
 import answer_checks
+import ontology
+import evidence_reader
 import record_context
 import reflection
 import recall
 from functools import lru_cache
 
-VERSION = "0.30.0"
+VERSION = "0.31.0"
 SOURCE = Path(__file__).resolve()
 DB = "work.sqlite3"
 SCHEMA = """
@@ -95,7 +97,7 @@ def init(root):
     (root / ".gitignore").write_text("*\n", encoding="utf-8")
     shutil.copyfile(SOURCE, root / "aw.py")
     for module in ("engine.py", "evidence.py", "dispatch.py", "vault.py", "lifecycle.py", "recovery.py", "objectives.py", "contextual.py", "providers.py", "validity.py", "storage.py", "limits.py", "contracts.py", "adoption.py",
-                   "harness.py", "budgets.py", "workfiles.py", "dashboard.py", "record_context.py", "answer_checks.py", "reflection.py", "recall.py"):
+                   "harness.py", "budgets.py", "workfiles.py", "dashboard.py", "record_context.py", "answer_checks.py", "reflection.py", "recall.py", "ontology.py", "evidence_reader.py"):
         shutil.copyfile(SOURCE.with_name(module), root / module)
     (root / ".github").mkdir()
     for name in ("AGENTS.md", "CLAUDE.md", ".github/copilot-instructions.md", "PROMPT.md"):
@@ -323,6 +325,9 @@ def parser():
     recall.commands(cmd, content, label)
     check = cmd.add_parser("check-answer", help="Check JSON on stdin against independent evidence")
     check.add_argument("rules", type=Path)
+    cmd.add_parser("resolve-fields", help="Read scoped fields from a trusted JSON packet on stdin")
+    view = cmd.add_parser("ontology", help="Read a trusted schema and query on stdin")
+    view.add_argument("mode", choices=("project", "resolve", "prepare", "verify", "extract", "read"))
     cmd.add_parser("recovery-status", help="Verify incremental coverage of the observed image")
     cmd.add_parser("repair-point", help="Verify the room and save a recovery point without replaying work")
     return p
@@ -341,6 +346,24 @@ def checked_execute(db, a):
 
 
 def execute_parsed(root, a):
+    if a.command == "ontology":
+        packet = answer_checks.load(sys.stdin.buffer)
+        if a.mode == "extract":
+            answer_checks.fields(packet, "schema", "documents")
+            return evidence_reader.extract(**packet)
+        if a.mode == "verify":
+            answer_checks.fields(packet, "schema", "query", "candidate")
+            return evidence_reader.verify(**packet)
+        answer_checks.fields(packet, "schema", "query")
+        if a.mode == "read":
+            return evidence_reader.read(**packet)
+        if a.mode == "prepare":
+            return evidence_reader.prepare(**packet)
+        if a.mode == "project":
+            return {"records": ontology.project(packet["schema"], packet["query"])}
+        return ontology.resolve(packet["schema"], packet["query"])
+    if a.command == "resolve-fields":
+        return answer_checks.resolve_fields(answer_checks.load(sys.stdin.buffer))
     if a.command == "check-answer":
         return answer_checks.check(a.rules, sys.stdin.buffer)
     if a.command == "contract":

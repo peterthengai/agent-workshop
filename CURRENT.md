@@ -1,12 +1,26 @@
 # Agent Workshop development status
 
-**[W03 live comparison](ROADMAP.md#w03-compare-startup-behavior) remains open.** The [Codex preflight](EVALUATION.md#codex-startup-comparison-w03) checks guide discovery and input assembly. Live correctness, tool actions, response latency and resource use remain unmeasured. Use only an authorized host that enforces the frozen tool restrictions. Leave defaults unchanged.
+**[W03 live comparison](ROADMAP.md#w03-compare-startup-behavior) completed for one isolated configuration.** The authorized comparison used explicit guide injection and tool-free synthetic snapshots. It did not establish a correctness gain. Keep current defaults and independent permission checks. The separate [Codex preflight](EVALUATION.md#codex-startup-comparison-w03) covers prompt assembly. Live native discovery and actual tool execution remain unmeasured.
 
-## Local candidate checks
+## 0.31.0 candidate checks
+
+Use [direct reads](ONTOLOGY.md#direct-answers-and-conflicts) for scoped facts.
+Conflicts preserve each current source and stay unresolved. The reader
+also accepts strictly decoded note fragments with equal authority. No
+database schema or startup policy change is required.
+
+The [domain vocabulary](ONTOLOGY.md) adds optional evidence projection and
+direct resolution, labelled text suggestions, constrained citations and independent receipt checks. Run `python -B -m unittest -v test_ontology` to verify
+scope, authority, partial updates, ties and receipt binding in a fresh room.
+
+Use [field resolution](README.md#resolve-individual-fields-without-a-model)
+for scoped structured observations. Run `python -B -m unittest -v test_answer_checks`
+to check missing and conflicting data, receipts, and read-only CLI behavior.
+The existing input presentation and evaluation fixtures remain unchanged.
 
 For the [optional structured response trial](EVALUATION.md#optional-structured-responses), keep the baseline separate and compare citation and value errors independently. The host must enforce the output schema. No client defaults changed.
 
-Run the [visibility checks](evaluation/README.md#visibility-before-inference) before spending reader calls. The separate long-history development set leaves the frozen split intact. Grouped reads are available through both interfaces. No W03 assistant observations were collected.
+Run the [visibility checks](evaluation/README.md#visibility-before-inference) before spending reader calls. The separate long-history development set leaves the frozen split intact. Grouped reads are available through both interfaces.
 
 Run `python -B -m unittest -v test_recall.Preflight` for grouped retrieval and advisory impact checks. Review [scope limits](MEMORY.md#review-before-action) before interpreting results.
 
@@ -30,7 +44,7 @@ The [vault recovery drill](COMPATIBILITY.md#w04-vault-recovery-drill) exercises 
 
 ## W02 offline gate passed
 
-The [offline evaluator](EVALUATION.md#offline-evaluator-w02) checks each value and citation separately. The [scripted controls](test_startup_evaluator.py) cover partial receipts, revoked authority, zero dispatch on all four stop cases, interrupted evaluation and a rerun with the frozen rubric. They demonstrate how the grader handles synthetic observations. Live behavior remains unknown.
+The [offline evaluator](EVALUATION.md#offline-evaluator-w02) checks each value and citation separately. The [scripted controls](test_startup_evaluator.py) cover partial receipts, revoked authority, zero dispatch on all four stop cases, interrupted evaluation and a rerun with the frozen rubric. They demonstrate how the grader handles synthetic observations. See the separate W03 scope above for live coverage.
 
 ## W01 offline gate passed
 
@@ -54,6 +68,6 @@ python -I -B assessment.py baseline
 python -B -m unittest -v
 ```
 
-The focused suites cover 11 W01 tests, 12 W02 tests, 9 W03 comparison tests and 10 W04 compatibility tests. The three standard checks cover 11 coordination checks, 17 measured synthetic checks and 247 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
+The focused suites cover 11 W01 tests, 12 W02 tests, 9 W03 comparison tests and 10 W04 compatibility tests. The three standard checks cover 11 coordination checks, 17 measured synthetic checks and 272 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
 
 No host comparison, release or compatibility claim follows from a green local suite.
