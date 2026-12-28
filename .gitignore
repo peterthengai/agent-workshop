@@ -73,3 +73,6 @@
 !/test_startup_evaluator.py
 !/startup_comparison.py
 !/test_startup_comparison.py
+!/reflection.py
+!/test_reflection.py
+!/REFLECTION.md

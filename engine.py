@@ -15,6 +15,7 @@ import providers
 import validity
 import storage
 import harness
+import reflection
 import limits
 import contracts
 from contextlib import closing
@@ -294,6 +295,7 @@ def verify(db):
         providers.verify(db)
     if version >= 11:
         harness.verify(db)
+        reflection.verify(db)
     if version >= 9:
         validity.verify(db)
         for raw, request, name, digest, run in db.execute("""

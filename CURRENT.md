@@ -2,6 +2,10 @@
 
 **[W03 live comparison](ROADMAP.md#w03-compare-startup-behavior) remains open.** The [Codex preflight](EVALUATION.md#codex-startup-comparison-w03) checks guide discovery and input assembly. Live correctness, tool actions, response latency and resource use remain unmeasured. Use only an authorized host that enforces the frozen tool restrictions. Leave defaults unchanged.
 
+## Local reflection experiment
+
+[Reflection](REFLECTION.md) supports on-demand evidence packets and separately reviewed hypotheses. Run `python -B -m unittest -v test_reflection` for the 11 synthetic checks, including source changes, abstention, input validation and paused recovery. Model quality and independent review remain outside the software tests.
+
 ## W04 local compatibility and recovery passed
 
 New rooms generate LF guides on every platform. Recovery also recognizes an identical template from older Windows rooms. See the [guide checks](COMPATIBILITY.md#w04-vault-recovery-drill).
@@ -34,6 +38,6 @@ python -I -B assessment.py baseline
 python -B -m unittest -v
 ```
 
-The focused suites cover 11 W01 tests, 12 W02 tests, 4 W03 preflight tests and 10 W04 compatibility tests. The three standard checks cover 11 coordination checks, 17 measured synthetic checks and 195 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
+The focused suites cover 11 W01 tests, 12 W02 tests, 4 W03 preflight tests and 10 W04 compatibility tests. The three standard checks cover 11 coordination checks, 17 measured synthetic checks and 206 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
 
 No host comparison, release or compatibility claim follows from a green local suite.
