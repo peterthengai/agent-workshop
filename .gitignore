@@ -81,6 +81,7 @@
 !/REFLECTION.md
 !/evaluation/
 !/evaluation/cases.txt
+!/evaluation/history.txt
 !/evaluation/compare.py
 !/evaluation/test_compare.py
 !/evaluation/README.md

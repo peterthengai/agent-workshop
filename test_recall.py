@@ -391,6 +391,50 @@ class Continuity(RoomCase):
 
 
 class Adapters(RoomCase):
+    def test_group_protocol_and_bounds(self):
+        self.act("note", "Gate Cedar", "--source", "log")
+        self.act("note", "Moved to Pine", "--source", "log")
+        self.act("note", "Gate elsewhere", "--source", "other")
+        req = dict(protocol="aw.memory/1", op="search", topic="gate", source_group="log", limit=2)
+        def query(**changes):
+            return self.act("memory-query", json.dumps({**req, **changes}))["result"]
+        self.assertEqual(query(), self.act("memory-search", "gate", "--source-group", "log", "--limit", 2))
+        self.assertEqual([row["id"] for row in query()["hits"]], ["n1", "n2"])
+        self.assertEqual(query(limit=1)["coverage"], "partial")
+        for changes in (dict(limit=True), dict(limit=0), dict(source_group=" "), dict(source_group=None),
+                        dict(provider="test", vector=[1]), dict(op="coach")):
+            with self.assertRaises(ValueError):
+                query(**changes)
+
+    def test_group_storage_limits(self):
+        import sqlite3
+        from contextlib import closing
+        self.act("note", "Gate Cedar", "--source", "log")
+        def group():
+            return self.act("memory-search", "Gate", "--source-group", "log")
+        with closing(sqlite3.connect(self.room / "work.sqlite3")) as db:
+            db.executemany("INSERT INTO notes(author,source,body) VALUES ('a','other',?)",
+                           ((str(i),) for i in range(2500)))
+            db.commit()
+            self.assertEqual(group()["coverage"], "all_current_in_group")
+            db.execute("DROP INDEX notes_by_source")
+            self.assertTrue(group()["scan_limited"])
+            self.assertEqual(group()["coverage"], "partial")
+
+    def test_group_current_passages_and_notes(self):
+        self.act("note", "Gate A", "--source", "log")
+        self.act("note", "Gate B", "--source", "elsewhere", "--supersedes", 1)
+        path = self.base / "fixture"
+        path.write_text("Gate original")
+        self.act("ingest", "log", path)
+        import hashlib
+        old = hashlib.sha256(path.read_bytes()).hexdigest()
+        path.write_text("Gate replacement")
+        self.act("ingest", "log", path, "--replaces", old)
+        result = self.act("memory-search", "Gate", "--source-group", "log")
+        self.assertEqual([v["excerpt"] for v in result["hits"]], ["Gate replacement"])
+
+
     def test_versioned_reads(self):
         self.act("note", "Raven arrived", "--source", "fiction")
         for op in ("search", "timeline", "summary", "coach", "reflect"):

@@ -4,6 +4,48 @@ Let one assistant leave evidence and a task for another without copying a chat.
 A small Python CLI stores the handoff in a private folder on one computer.
 It works offline and makes no network calls.
 
+## Try it in two minutes
+
+From a local clone, choose a **new sibling folder** outside any Git checkout.
+Use `python3` if your platform requires it.
+
+```sh
+python aw.py assess
+python aw.py init ../example-room
+cd ../example-room
+python aw.py --actor scout add "Check the opening time"
+python aw.py --actor scout claim 1
+python aw.py --actor scout note "Museum opens at 10" --source "fictional brochure, page 2"
+python aw.py --actor scout finish 1 --evidence "Note 1, brochure page 2"
+python aw.py --actor scout add "Review the opening time" --after 1
+python aw.py --actor scout send reviewer museum-1 "Review task 2 and note 1"
+```
+
+Open the same **example-room** folder in a second session. Try a different
+assistant or use another terminal.
+
+```sh
+python aw.py --actor reviewer resume
+python aw.py --actor reviewer ack scout museum-1
+python aw.py --actor reviewer claim 2
+python aw.py --actor reviewer find "museum"
+python aw.py --actor reviewer note "Museum opens at 11" --source "fictional correction, page 3" --supersedes 1
+python aw.py --actor reviewer finish 2 --evidence "Checked corrected time in note 2"
+python aw.py --actor scout sent
+python aw.py --actor scout show 2
+python aw.py --actor scout find "museum" --history
+```
+
+The sender can see when the reviewer acknowledged the request and separately
+inspect the completed task. The current answer is 11. History retains both times.
+`resume` shows outstanding work across the room and unread messages for the named
+actor. These examples use first claims on simple tasks. For automation,
+keep each returned claim ID and pass `--claim CLAIM_ID` to finish or release.
+Use `add --consequential` for work needing independent verification and
+explicit acceptance. A simple completion records only a local assertion.
+
+## Capabilities
+
 See [memory operations](MEMORY.md) for automatic checks and optional review.
 
 Use [reflection](REFLECTION.md) to review patterns, changes and recurring failures with cited evidence in a local room.
@@ -181,46 +223,6 @@ for a compact, read-only briefing. Stop if `missing` is positive. Consult
 Use [objectives and scheduling](OPERATIONS.md#objectives-and-scheduling)
 for goal history, scoped controls, explicit transfers, resource names and
 multiple prerequisites. The room retains these independently of the chat.
-
-## Try it in two minutes
-
-From a local clone, choose a **new sibling folder** outside any Git checkout.
-Use `python3` if your platform requires it.
-
-```sh
-python aw.py assess
-python aw.py init ../example-room
-cd ../example-room
-python aw.py --actor scout add "Check the opening time"
-python aw.py --actor scout claim 1
-python aw.py --actor scout note "Museum opens at 10" --source "fictional brochure, page 2"
-python aw.py --actor scout finish 1 --evidence "Note 1, brochure page 2"
-python aw.py --actor scout add "Review the opening time" --after 1
-python aw.py --actor scout send reviewer museum-1 "Review task 2 and note 1"
-```
-
-Open the same **example-room** folder in a second session. Try a different
-assistant or use another terminal.
-
-```sh
-python aw.py --actor reviewer resume
-python aw.py --actor reviewer ack scout museum-1
-python aw.py --actor reviewer claim 2
-python aw.py --actor reviewer find "museum"
-python aw.py --actor reviewer note "Museum opens at 11" --source "fictional correction, page 3" --supersedes 1
-python aw.py --actor reviewer finish 2 --evidence "Checked corrected time in note 2"
-python aw.py --actor scout sent
-python aw.py --actor scout show 2
-python aw.py --actor scout find "museum" --history
-```
-
-The sender can see when the reviewer acknowledged the request and separately
-inspect the completed task. The current answer is 11. History retains both times.
-`resume` shows outstanding work across the room and unread messages for the named
-actor. These examples use first claims on simple tasks. For automation,
-keep each returned claim ID and pass `--claim CLAIM_ID` to finish or release.
-Use `add --consequential` for work needing independent verification and
-explicit acceptance. A simple completion records only a local assertion.
 
 ## Provider and extension contracts
 

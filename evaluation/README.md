@@ -32,3 +32,11 @@ Before evaluating a host, verify controls for missing information, unsupported c
 Check each session's actual initial instructions, working directory, memory summary and tool access before giving it any cases. Starting a fresh conversation or changing folders after startup can leave project guidance in context. For a clean baseline, launch outside the checkout and any parent project with an isolated profile. Keep the same synthetic data and ordinary tools available to both sides. If both inherit the same project guidance, label the comparison as the incremental effect of the room tools. Keep session logs private.
 
 For a multi-session test with changing files, see the separate [77-check continuity exercise](continuity/README.md).
+
+## Visibility before inference
+
+Run compare.py dev with a fresh private directory for each of the default, --grouped and --direct-limit 512 arms. Give a reader only its assigned prompts. Keep facilitator/coverage.json private. It lists missing required IDs, case counts by group, empty packets, identical pairs and prompt bytes. Missing evidence stays in the scoring denominator. The byte count is not a token count.
+
+For local stateless readers, read_pairs(pairs, reader, model=..., settings=...) yields the mode, case, response and reuse flag. Each invocation starts empty. Supply all settings including prompt wrapper, seed and tool policy. A match reuses a copy of the response only inside that invocation. Record both observations and the actual call count. Never reuse across participants or repetitions of W03.
+
+Run compare.py history with and without --grouped in separate directories for four longer development examples. Both sides have an 800-byte prompt ceiling and whole records. The raw side keeps the earliest records that fit. A missing decisive record is a gap, even if a reader guesses the answer. This separate exercise is intentionally small and does not change the 70/30 comparison.

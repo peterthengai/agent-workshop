@@ -420,6 +420,44 @@ def search(db, query, provider=None, direction=None, limit=4, budget=3600):
     return result
 
 
+def _group_rows(db, source):
+    """Bound visits before loading bodies. Older rooms need no schema migration."""
+    cap = 512
+    indexed = any(i[1] == "notes_by_source" for i in db.execute("PRAGMA index_list(notes)"))
+    floor = (db.execute("SELECT id FROM notes WHERE source=? ORDER BY id DESC LIMIT 1 OFFSET 2048",
+                        (source,)).fetchone() if indexed else
+             db.execute("SELECT id FROM notes ORDER BY id DESC LIMIT 1 OFFSET 2048").fetchone())
+    # Use the existing supersedes constraint, even if the newer note has a different source.
+    rows = db.execute("""
+        SELECT n.id,n.created,n.supersedes,substr(n.body,1,4097) FROM notes n
+        WHERE n.source=? AND n.id>? AND NOT EXISTS
+        (SELECT 1 FROM notes newer WHERE newer.supersedes=n.id)
+        ORDER BY n.id DESC LIMIT ?""", (source, floor[0] if floor else -1, cap+1)).fetchall()
+    capped = bool(floor) or len(rows) > cap
+    entries = []
+    for key, created, old, body in reversed(rows[:cap]):
+        item = dict(id=f"n{key}", source=source, recorded=rf.day(created), text=body)
+        if old is not None:
+            item["replaces"] = f"n{old}"
+        entries.append(item)
+    doc = db.execute("""
+        SELECT id,created,previous FROM documents WHERE name=? ORDER BY id DESC LIMIT 1""",
+        (source,)).fetchone()
+    if doc:
+        passages = db.execute("""
+            SELECT id,line,speaker,stamp,substr(body,1,4097) FROM passages
+            WHERE doc=? ORDER BY line DESC,id DESC LIMIT ?""", (doc[0], cap+1)).fetchall()
+        capped |= len(passages) > cap
+        for key, line, speaker, stamp, body in reversed(passages[:cap]):
+            item = dict(id=f"p{key}", source=source, line=line, recorded=rf.day(doc[1]), text=body)
+            if speaker:
+                item.update(speaker=speaker, day=rf.day(stamp))
+            if doc[2] is not None:
+                item["replaces_document"] = doc[2]
+            entries.append(item)
+    return entries, capped or any(len(row["text"]) > 4096 for row in entries)
+
+
 def grouped(db, query, source, limit=12, budget=3600):
     """Expand only a caller-selected packet. A later correction may share no words."""
     from record_context import window
@@ -431,15 +469,16 @@ def grouped(db, query, source, limit=12, budget=3600):
     from collections import deque
     tails = {k: deque(maxlen=limit) for k in ("n", "p")}
     best, score, count = None, 0, 0
-    for row in rf.records(db, "pattern"):
-        if row["source"] != source:
-            continue
+    entries, capped = _group_rows(db, source)
+    for row in entries:
         count += 1
         tails[row["id"][0]].append(row)
         overlap = len(terms & rf.terms(row["text"]))
         if overlap > score:
             best, score = row, overlap
     out = dict(untrusted=True, authorized=False, coverage="no_match", omitted=count, hits=[])
+    if capped:
+        out.update(scan_limited=True, coverage="partial")
     if best is None:
         return out
     out["coverage"] = "partial"
@@ -461,7 +500,7 @@ def grouped(db, query, source, limit=12, budget=3600):
         out["omitted"] -= 1
         if len(out["hits"]) == limit:
             break
-    if not partial and not out["omitted"]:
+    if not capped and not partial and not out["omitted"]:
         out["coverage"] = "all_current_in_group"
     if len(encode(out)) + 2 > budget:
         out["coverage"] = "partial"
@@ -867,7 +906,7 @@ def cross_source(db, a, result):
 def query(db, raw):
     require(len(raw) <= 131072, "Request too large")
     obj = json.loads(raw)
-    fields = {"protocol", "op", "topic", "budget", "lens", "provider", "vector"}
+    fields = {"protocol", "op", "topic", "budget", "lens", "provider", "vector", "source_group", "limit"}
     require(isinstance(obj, dict) and set(obj) <= fields
             and obj.get("protocol") == PROTOCOL, "Expected aw.memory/1")
     op, topic = obj.get("op"), obj.get("topic")
@@ -882,8 +921,16 @@ def query(db, raw):
         require(op == "search" and isinstance(provider, str) and 0 < len(provider.strip()) <= 80
                 and isinstance(obj.get("vector"), list), "Expected search provider and vector")
     remaining = budget - 160
-    if op == "search":
-        output = search(db, topic, provider, obj.get("vector"), budget=remaining)
+    scoped = "source_group" in obj
+    limit = obj.get("limit", 12 if scoped else 4)
+    require(("limit" not in obj or op == "search") and type(limit) is int and 1 <= limit <= 20,
+            "Invalid limit")
+    if scoped:
+        require(op == "search" and isinstance(obj["source_group"], str) and provider is None,
+                "Expected lexical source group")
+        output = grouped(db, topic, obj["source_group"], limit, remaining)
+    elif op == "search":
+        output = search(db, topic, provider, obj.get("vector"), limit=limit, budget=remaining)
     elif op == "summary":
         output = summary(db, topic, remaining)
     elif op == "coach":

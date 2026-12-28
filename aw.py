@@ -48,6 +48,7 @@ CREATE TABLE notes(
  body TEXT NOT NULL, supersedes INTEGER UNIQUE REFERENCES notes(id) CHECK(supersedes IS NULL OR supersedes < id),
  created TEXT DEFAULT CURRENT_TIMESTAMP
 );
+CREATE INDEX notes_by_source ON notes(source,id);
 CREATE VIRTUAL TABLE lookup USING fts5(body, tokenize='unicode61');
 CREATE TABLE messages(
  sender TEXT NOT NULL, request TEXT NOT NULL,
