@@ -55,6 +55,11 @@ def normalize(packet, run, status, output, proof):
 
 
 def local(a):
+    """Direct trusted-operator command. Model-facing hosts use host_access.local."""
+    return _local(a, None)
+
+
+def _local(a, handoff):
     def call(*args):
         return aw.run(a.room, ["--actor", a.actor, *args])
 
@@ -67,24 +72,32 @@ def local(a):
                and current["state"] == "prepared", "Expected your fresh local request")
     aw.require(any(row["name"] == a.actor for row in call("agents", "--capability", "review")),
                "Register a local review actor")
-    source = call("detail", "passage", str(current["passage"]))
-    preview = {"schema": providers.PROTOCOL, "request": a.request, "nonce": current["nonce"],
-               "provider": "local", "capability": current["capability"], "guide": "PROMPT.md",
-               "authorized": False, "question": current["question"],
-               "source": {"name": source["name"], "sha": source["sha"], "passage": source["id"],
-                          "line": source["line"], "body": source["body"]}}
-    prompt = render({"payload": preview, "digest": current["digest"]})
+    if handoff is not None:
+        prompt = render(handoff.preview_local())
+    else:
+        source = call("detail", "passage", str(current["passage"]))
+        preview = {"schema": providers.PROTOCOL, "request": a.request, "nonce": current["nonce"],
+                   "provider": "local", "capability": current["capability"], "guide": "PROMPT.md",
+                   "authorized": False, "question": current["question"],
+                   "source": {"name": source["name"], "sha": source["sha"], "passage": source["id"],
+                              "line": source["line"], "body": source["body"]}}
+        prompt = render({"payload": preview, "digest": current["digest"]})
     aw.require(len(prompt.encode()) <= 3000, "Local prompt too large. Narrow the input")
+    if handoff is not None:
+        handoff.guard("prepared")
     epoch = call("reserve", a.ticket, "--tokens", "4352", "--micros", "0")["epoch"]
 
     def alive():
+        if handoff is not None:
+            handoff.guard("issued")
         status = call("status")
         return (not status["paused"] and status["epoch"] == epoch
                 and call("packet", a.request)["state"] == "issued")
 
     try:
-        packet = call("issue", a.request)
+        packet = handoff.issue() if handoff is not None else call("issue", a.request)
         aw.require(render(packet) == prompt, "Request changed during preflight")
+        aw.require(alive(), "Interrupted before staging")
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "input.txt"
             path.write_text(prompt, encoding="utf8")

@@ -245,6 +245,8 @@ def execute(db, a):
         return log(db, a.packet, a.actor, "reported", sha)
     if op == "issue":
         require(row["actor"] == a.actor and state == "prepared", "Request unavailable")
+        if hasattr(a, "before_issue"):
+            a.before_issue(db)
         packet = {"payload": envelope(db, row), "digest": row["digest"]}
         validate_packet(packet)
         log(db, a.packet, a.actor, "issued")

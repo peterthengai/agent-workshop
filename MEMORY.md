@@ -1,5 +1,7 @@
 # Local memory operations
 
+For model-facing adapters, use the [host permission checks](HOST_ACCESS.md) for scoped retrieval, provider handoffs and offline review. Direct operator commands remain privileged.
+
 ## 0.25 • Automatic signals
 
 Ordinary writes can flag note corrections, document revisions, possible conflicting scalar fields in notes shaped like {"ref":"R9","facts":{"gate":1}}, repeated uses of "prefer", similarly titled failures across tasks and completed goal work. The detector checks a bounded recent sample of 64 notes or events. These heuristics can miss changes or yield false positives. All operations use the current room and respect pause.

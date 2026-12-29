@@ -104,3 +104,6 @@
 !/test_authority_cases.py
 !/variation.py
 !/test_variation.py
+!/host_access.py
+!/test_host_access.py
+!/HOST_ACCESS.md

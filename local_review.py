@@ -16,6 +16,7 @@ CONTEXT = 4096
 
 
 def bounded(args, root, alive, timeout):
+    aw.require(alive(), "Review stopped before launch")
     with subprocess.Popen(args, cwd=root, stdin=subprocess.DEVNULL,
                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                           env={k: v for k, v in os.environ.items()

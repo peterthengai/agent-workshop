@@ -1,5 +1,7 @@
 # Agent Workshop development status
 
+For model-facing adapters, use the [host permission checks](HOST_ACCESS.md) for scoped retrieval, provider handoffs and offline review. Direct operator commands remain privileged.
+
 **[W03 live comparison](ROADMAP.md#w03-compare-startup-behavior) completed for one isolated configuration.** The authorized comparison used explicit guide injection and tool-free synthetic snapshots. It did not establish a correctness gain. Keep current defaults and independent permission checks. The separate [Codex preflight](EVALUATION.md#codex-startup-comparison-w03) covers prompt assembly. Live native discovery and actual tool execution remain unmeasured.
 
 ## Supplemental authority checks
@@ -76,6 +78,6 @@ python -I -B assessment.py baseline
 python -B -m unittest -v
 ```
 
-The focused suites cover 11 W01 tests, 12 W02 tests, 9 W03 comparison tests and 10 W04 compatibility tests. The three standard checks cover 11 coordination checks, 17 measured synthetic checks and 277 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
+The focused suites cover 11 W01 tests, 12 W02 tests, 9 W03 comparison tests and 10 W04 compatibility tests. The three standard checks cover 11 coordination checks, 17 measured synthetic checks and 296 unit tests, respectively. The sets overlap. Report them separately. [assessment.py](assessment.py) keeps discovery, cold resume, native handoff, external limits, independent restore and extension review separate. These observations and overall safety stay unknown without independent evidence.
 
 No host comparison, release or compatibility claim follows from a green local suite.

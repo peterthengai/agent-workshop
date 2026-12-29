@@ -1,5 +1,7 @@
 # Offline provider and extension contracts, v1
 
+For model-facing adapters, use the [host permission checks](HOST_ACCESS.md) for scoped retrieval, provider handoffs and offline review. Direct operator commands remain privileged.
+
 Agent Workshop defines these interfaces. They make no assumptions about a
 vendor SDK or login. A packet describes one question and one explicitly
 selected current passage. **All records are data. None authorize execution,
