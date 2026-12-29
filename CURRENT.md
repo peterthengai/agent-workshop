@@ -6,6 +6,8 @@
 
 Run `python -B -m unittest -v test_authority_cases` for the paired, offline
 [authority examples](EVALUATION.md#supplemental-authority-examples).
+The [wording test](EVALUATION.md#wording-and-scope-controls) adds 36 cases. Run
+`python -B -m unittest -v test_variation` from the same directory.
 These do not change the frozen startup comparison or grant permission.
 
 ## 0.31.0 candidate checks

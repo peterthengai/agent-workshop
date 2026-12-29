@@ -102,3 +102,5 @@
 !/evaluation/continuity/turns.txt
 !/authority_cases.py
 !/test_authority_cases.py
+!/variation.py
+!/test_variation.py
