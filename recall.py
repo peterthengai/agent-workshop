@@ -23,11 +23,8 @@ def commands(cmd, content, label):
     p = cmd.add_parser("memory-close", help="Close one signal without changing knowledge")
     p.add_argument("id", type=int)
     p.add_argument("--proof", type=content, required=True)
-    commands26(cmd, content, label)
-    commands27(cmd, content, label)
-    commands28(cmd, content, label)
-    commands29(cmd, content, label)
-    commands30(cmd, content, label)
+    for _, register, _ in COMMAND_GROUPS:
+        register(cmd, content, label)
 
 
 def exists(db, name):
@@ -260,25 +257,18 @@ def execute(db, a):
                 (a.id,)).fetchone()[0] == a.proof, "Unknown, reserved or already closed")
         replay_correction(db)
         return dict(closed=a.id)
-    if a.command in OPS26:
-        return execute26(db, a)
-    if a.command in OPS27:
-        return execute27(db, a)
-    if a.command in OPS28:
-        return execute28(db, a)
-    if a.command in OPS29:
-        return execute29(db, a)
-    if a.command in OPS30:
-        return execute30(db, a)
+    for operations, _, handle in COMMAND_GROUPS:
+        if a.command in operations:
+            return handle(db, a)
     raise ValueError("Unknown memory operation")
 
 
-OPS26 = {"memory-search", "memory-missing", "memory-index"}
-READS.update(OPS26 - {"memory-index"})
+SEARCH_OPS = {"memory-search", "memory-missing", "memory-index"}
+READS.update(SEARCH_OPS - {"memory-index"})
 WRITES.add("memory-index")
 
 
-def commands26(cmd, content, label):
+def commands_search(cmd, content, label):
     p = cmd.add_parser("memory-search", help="Search current evidence with optional local vectors")
     p.add_argument("query", type=content)
     p.add_argument("--vector", type=content)
@@ -507,7 +497,7 @@ def grouped(db, query, source, limit=12, budget=3600):
     return out
 
 
-def execute26(db, a):
+def execute_search(db, a):
     if a.command == "memory-missing":
         return missing_batch(db, a.provider)
     if a.command == "memory-index":
@@ -519,11 +509,11 @@ def execute26(db, a):
                   4 if a.limit is None else a.limit, a.budget)
 
 
-OPS27 = {"memory-timeline", "memory-links"}
-READS.update(OPS27)
+TIMELINE_OPS = {"memory-timeline", "memory-links"}
+READS.update(TIMELINE_OPS)
 
 
-def commands27(cmd, content, label):
+def commands_timeline(cmd, content, label):
     p = cmd.add_parser("memory-timeline", help="Inspect matching history including superseded material")
     p.add_argument("topic", type=content)
     p.add_argument("--as-of", help="Last UTC import day, inclusive")
@@ -584,17 +574,17 @@ def links(db, labels):
     return dict(untrusted=True, meaning="co-mention only", edges=list(edges.values()))
 
 
-def execute27(db, a):
+def execute_timeline(db, a):
     if a.command == "memory-timeline":
         return timeline(db, a.topic, a.as_of, a.event_through, a.limit)
     return links(db, a.entities)
 
 
-OPS28 = {"memory-summary", "memory-history"}
-READS.update(OPS28)
+SUMMARY_OPS = {"memory-summary", "memory-history"}
+READS.update(SUMMARY_OPS)
 
 
-def commands28(cmd, content, label):
+def commands_summary(cmd, content, label):
     p = cmd.add_parser("memory-summary", help="Consolidate current claims and surface disagreements")
     p.add_argument("topic", type=content)
     p.add_argument("--budget", default=3200, type=int)
@@ -693,14 +683,14 @@ def summary(db, topic, budget):
     return out
 
 
-def execute28(db, a):
+def execute_summary(db, a):
     if a.command == "memory-history":
         return history(db, a.id)
     return summary(db, a.topic, a.budget)
 
 
-OPS29 = {"memory-coach", "memory-preflight"}
-READS.update(OPS29)
+ADVICE_OPS = {"memory-coach", "memory-preflight"}
+READS.update(ADVICE_OPS)
 SUGGESTIONS = {
     "cross-source": "Check whether separate sources describe the same theme.",
     "correction": "Check earlier conclusions that cited the replaced note.",
@@ -715,7 +705,7 @@ SUGGESTIONS = {
 }
 
 
-def commands29(cmd, content, label):
+def commands_advice(cmd, content, label):
     p = cmd.add_parser("memory-preflight", help="Check prior outcomes before an action")
     p.add_argument("topic", type=content)
     p.add_argument("--impact", choices=TIERS, required=True)
@@ -786,7 +776,7 @@ def preflight(db, topic, impact, exclude=None):
         "SELECT 1 FROM events LIMIT 1 OFFSET 512").fetchone() else "task_titles")
 
 
-def execute29(db, a):
+def execute_advice(db, a):
     if a.command == "memory-preflight":
         return preflight(db, a.topic, a.impact)
     return coach(db, a.topic)
@@ -811,12 +801,12 @@ def brief(db, result):
     return result
 
 
-OPS30 = {"memory-query", "memory-inventory"}
-READS.update(OPS30)
+INTERFACE_OPS = {"memory-query", "memory-inventory"}
+READS.update(INTERFACE_OPS)
 PROTOCOL = "aw.memory/1"
 
 
-def commands30(cmd, content, label):
+def commands_interface(cmd, content, label):
     from pathlib import Path
     p = cmd.add_parser("memory-query", help="Read-only versioned request")
     p.add_argument("request", help="JSON request or - for standard input")
@@ -949,7 +939,7 @@ def query(db, raw):
     return answer
 
 
-def execute30(db, a):
+def execute_interface(db, a):
     result = query(db, a.request)
     if a.question is None:
         return result
@@ -962,3 +952,13 @@ def execute30(db, a):
         dict(role="system", content=system), dict(role="user", content=user)])
     require(len(encode(packet))+2 <= json.loads(a.request).get("budget", 3600), "Increase prompt budget")
     return packet
+
+
+# Keep parser registration and dispatch in the same order.
+COMMAND_GROUPS = (
+    (SEARCH_OPS, commands_search, execute_search),
+    (TIMELINE_OPS, commands_timeline, execute_timeline),
+    (SUMMARY_OPS, commands_summary, execute_summary),
+    (ADVICE_OPS, commands_advice, execute_advice),
+    (INTERFACE_OPS, commands_interface, execute_interface),
+)
